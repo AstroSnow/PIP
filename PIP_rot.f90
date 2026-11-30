@@ -561,7 +561,9 @@ print*,Gm_rec_ref,my_RANK,T0,n0
                 endif
                 
                 !Equation 20
-                An0=32.0d0/3.0d0/dsqrt(3.d0)/pi*dble(ii)+garr(1)/3.0d0+garr(2)/4.0d0+garr(3)/5.0d0
+                !Johnson (1972): A_n = 32/(3 sqrt(3) pi) n sum_i g_i/(i+3). The sum multiplies the prefactor
+                !(it was added to it, which made A_n 3.2-4 times too large and ionisation 2-3 times too fast)
+                An0=32.0d0/3.0d0/dsqrt(3.d0)/pi*dble(ii)*(garr(1)/3.0d0+garr(2)/4.0d0+garr(3)/5.0d0)
                 Bn0=2.0d0/3.0d0*dble(ii)**2*(5.0d0+bn(ii)) !Equation 24
 
                 !Ionisation coefficients Equation 35 using electron mass
@@ -658,6 +660,7 @@ endif
     double precision,parameter::h=6.62607004e-34 !Planck's constant in m2 kg s^-1
     double precision,parameter::cli=299792458.d0 !Speed of light in m/s
     double precision,parameter::ech=-1.6e-19 !Charge of electron in coulomb.
+    double precision,parameter::eps0=8.8541878128e-12 !Vacuum permittivity [F m^-1]
     double precision,parameter::melec=9.10938356e-31 !Electron mass [kg]
     double precision,parameter::kboltz=1.38064852e-23 !Boltzmann Constant [m^2 kg s^-2 K^-1]
     integer::nmaxloc
@@ -737,7 +740,8 @@ endif
         	Tradarr(:,:,:)=Trad
         	if ((flag_rad .eq. 3) .and. (ii.eq. 1)) Tradarr(:,:,:)=Tneut !Some appoximation of optically thick Lyman
             do jj=ii+1,n_levels
-                radrat(:,:,:,ii,jj)=(4.d0*pi/h/nuarr(ii,jj))*(pi*ech**2/melec/cli)*fosc(ii,jj)&
+                !SI line cross-section pi e^2 f/(4 pi eps0 m_e c) (pi e^2 f/(m_e c) is the CGS form: 1e10 too small in SI)
+                radrat(:,:,:,ii,jj)=(4.d0*pi/h/nuarr(ii,jj))*(pi*ech**2/(4.d0*pi*eps0*melec*cli))*fosc(ii,jj)&
                     *(2.d0*h*nuarr(ii,jj)**3/cli/cli)/(dexp(h*nuarr(ii,jj)/kboltz/Tradarr(:,:,:))-1.d0)
             enddo
         enddo
