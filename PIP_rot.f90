@@ -1102,6 +1102,7 @@ END subroutine
             ! Calculate the change in each neutral species
             dntotv(:,:,:)=0.d0
             dneutv(:,:,:,:)=0.d0
+            conv(:,:,:,:)=0.d0 !(the ion entry was used uninitialised)
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !do the plasma
 ii=n_levels+1
@@ -1186,7 +1187,9 @@ enddo
 !print*,Nexcite(1,1,1,:)
 !print*,colrat(1,1,1,6,:)
 !print*,dneutv(1,1,1,:)*dt
-            Nexcite(:,:,:,1:1:n_levels+1)=Nexcite(:,:,:,1:1:n_levels+1)+dt*dneutv(:,:,:,1:1:n_levels+1)!/n0
+            !(was 1:1:n_levels+1, i.e. start 1, end 1, stride 6: only the ground level was updated, levels 2-5 stayed
+            ! at their initial values)
+            Nexcite(:,:,:,1:n_levels+1)=Nexcite(:,:,:,1:n_levels+1)+dt*dneutv(:,:,:,1:n_levels+1)!/n0
             where (Nexcite>1.e-16)
                 Nexcite = Nexcite
             elsewhere
@@ -1284,7 +1287,9 @@ enddo
     if(mod(flag_col,2) .eq. 1) then
     	    enloss=(ieloss-iegain)/gm/T0/8.6173e-5
     elseif(mod(flag_col,2) .eq. 0) then
-	    enloss=(ieloss-iegain)/(beta/T0/2.d0/8.6173e-5)
+	    !Energy in eV to simulation units, as the empirical ion_pot: x beta/(2 T0 k). (It was divided by this factor,
+	    !which made the n-level energy exchange (2 T0 k/beta)^2 ~ 300 times too large for beta = 0.1, T0 = 1e4 K.)
+	    enloss=(ieloss-iegain)*(beta/T0/2.d0/8.6173e-5)
     else
 	    print*,'option not included!'
 	    stop
@@ -1335,8 +1340,8 @@ enddo
         	photo_heat=(photo_heat)/gm/T0/8.6173e-5
             photo_cool=(photo_cool)/gm/T0/8.6173e-5
         elseif(mod(flag_col,2) .eq. 0) then
-	        photo_heat=(photo_heat)/(beta/T0/2.d0/8.6173e-5)
-            photo_cool=(photo_cool)/(beta/T0/2.d0/8.6173e-5)
+	        photo_heat=(photo_heat)*(beta/T0/2.d0/8.6173e-5) !(was divided, as enloss above)
+            photo_cool=(photo_cool)*(beta/T0/2.d0/8.6173e-5)
         else
 	        print*,'option not included!'
 	        stop
@@ -1677,7 +1682,7 @@ end subroutine read_rad_cooling_hydrogen
             enddo
         enddo
 
-        nstates(1:1:n_levels+1)=nstates(1:1:n_levels+1)+dt*dneutv(1:1:n_levels+1)
+        nstates(1:n_levels+1)=nstates(1:n_levels+1)+dt*dneutv(1:n_levels+1) !(was 1:1:n_levels+1: only level 1)
         nexcite0=nstates
         print*,nstates
         !print*,gm_rec_ref

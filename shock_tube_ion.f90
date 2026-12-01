@@ -3,7 +3,7 @@ subroutine shock_tube_ion
   use globalvar,only:ix,jx,kx,U_h,U_m,flag_bnd,col,beta,flag_b_stg,dtout,&
        flag_mhd,flag_mpi,my_rank,flag_pip,gm,beta,tend,flag_ir,&
        x,y,z,dx,dy,dz,n_fraction,debug_direction,debug_option,T0,n0,Nexcite,&
-       f_p_ini,f_p_p_ini,n0fac,Gm_rec_ref,colrat,gm_ion,gm_rec,expinttab,&
+       f_p_ini,f_p_p_ini,n0fac,Gm_rec_ref,colrat,gm_ion,gm_rec,expinttab,nexcite0,n_levels,&
        flag_rad,radrat,rad_temp,gm_rec_rad,gm_ion_rad
   use scheme_rot,only:pv2cq_mhd,pv2cq_hd,get_Te_MHD
   use model_rot, only:set_coordinate,setcq
@@ -60,10 +60,10 @@ call expintread
 !stop
 !print*,'Colrat'
 !print*,colrat(1,1,1,:,:)
-      tstep=0.1*minval(1.0/colrat(1,1,1,:,:))
+      tstep=0.1/maxval(colrat(1,1,1,:,:)) !(was 0.1*minval(1/colrat): divides by the zero diagonal, a trap with -ffpe-trap=zero)
       if (flag_rad .ge. 2) then
         call get_radrat_fixed(rad_temp,T0+0.d0*U_m(:,:,:,1),T0+0.d0*U_m(:,:,:,1),n0+0.d0*U_m(:,:,:,1),Gm_ion_rad,Gm_rec_rad)
-        tstep=min(tstep,0.1*minval(1.0/radrat(1,1,1,:,:)))
+        tstep=min(tstep,0.1/maxval(radrat(1,1,1,:,:)))
 !print*,'Radrat'
 !print*,radrat(1,1,1,:,:)
       endif
@@ -81,6 +81,12 @@ call expintread
         enddo
     enddo
       f_n=sum(Nexcite(1,1,1,1:5))/sum(Nexcite(1,1,1,1:6))
+      !Reference populations per ion for the normalisation of the rates (Gm_rec_ref in set_IR), as in
+      !shock_tube_photon: nexcite0(6) = 1. (Not set here before, so the n-level model could not run.)
+      !Nexcite itself holds the fractions of all hydrogen, which are the level densities in simulation
+      !units when the total density is 1 at t = 0, as in the current sheet.
+      if (.not.allocated(nexcite0)) allocate(nexcite0(n_levels+1))
+      nexcite0(:)=Nexcite(1,1,1,1:n_levels+1)/Nexcite(1,1,1,n_levels+1)
       f_p=1.d0-f_n!Nexcite(1,1,1,6)
       f_p_n=f_n/(f_n+2.0d0*f_p)
       f_p_p=2.0d0*f_p/(f_n+2.0d0*f_p)
