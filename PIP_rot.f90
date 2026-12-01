@@ -1209,8 +1209,14 @@ enddo
 !			Nexcite(:,:,:,4)=Nexcite(:,:,:,4)/dntotv(:,:,:)*roh
 !			Nexcite(:,:,:,5)=Nexcite(:,:,:,5)/dntotv(:,:,:)*roh
 !print*,Nexcite(1,1,1,:),sum(Nexcite(1,1,1,1:5))
-            dntotv(:,:,:)=sum(Nexcite(:,:,:,1:n_levels),DIM=4)-roh
-            Nexcite(:,:,:,1)=Nexcite(:,:,:,1)-dntotv
+            !Bound levels scaled together to the neutral density (their fractions kept). (The difference used to go
+            !into the ground level alone: where the neutral density collapses, e.g. a fully ionised current sheet,
+            !the ground level was clamped at 1e-16 while the excited levels kept densities above rho_n, so
+            !Gm_ion = sum N_l R_l / rho_n grew without bound (3e9) and cfl_pip_ir reduced dt to 1e-11.)
+            dntotv(:,:,:)=sum(Nexcite(:,:,:,1:n_levels),DIM=4)
+            do ii=1,n_levels
+               Nexcite(:,:,:,ii)=Nexcite(:,:,:,ii)*roh/dntotv
+            enddo
 !print*,dntotv(1,1,1),dt
 !            Nexcite(:,:,:,1)=roh(:,:,:)*Nexcite(:,:,:,1)/dntotv(:,:,:)
 !            Nexcite(:,:,:,2)=roh(:,:,:)*Nexcite(:,:,:,2)/dntotv(:,:,:)
