@@ -188,7 +188,11 @@ contains
        call cfl_hd(U_h,dttemp)
        call cfl_pn_col(U_m,U_h,dttemp)
        if(flag_ir.ge.1) call cfl_pip_ir(U_m,U_h,dttemp)
-       if(flag_ir.eq.4) call cfl_pip_ir_nexcite(U_m,U_h,dttemp)
+       !No time step limit from the level populations: their update is implicit (levels_backward_euler), so it is
+       !stable for any dt, and the limit 0.01/max(dN/dt) follows the fastest exchanges between excited levels,
+       !whose net rates stay large in hot, dense plasma (it stalled the current sheet at t ~ 1.1). The ionisation and
+       !recombination of the fluids are still limited by cfl_pip_ir.
+       !if(flag_ir.eq.4) call cfl_pip_ir_nexcite(U_m,U_h,dttemp)
     else
        if(flag_mhd.eq.1) then
           call cfl_mhd(U_m,dttemp)
