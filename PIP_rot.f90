@@ -592,17 +592,24 @@ endif
                         colrat(i,j,k,ii,jj)=0.d0
                     else if (jj .gt. ii) then 
 !                        colrat(i,j,k,ii,jj)=gweight(ii)/gweight(jj)*Colex(ii,jj)*dsqrt(Telec(i,j,k)) 
-                        colrat(i,j,k,ii,jj)=gweight(ii)/gweight(jj)*Colex(ii,jj)!*dsqrt(Telec(i,j,k)) 
+                        !Excitation ii -> jj: Colex is Johnson's rate (eq. 36), which already contains the
+                        !Boltzmann factor through the tabulated E_n(y) (colexp.dat holds plain E_n, not e^y E_n).
+                        !(It was multiplied by g_ii/g_jj, 4 times too slow for 1 -> 2.)
+                        colrat(i,j,k,ii,jj)=Colex(ii,jj)
                     else
-!                        colrat(i,j,k,ii,jj)=Colex(jj,ii)*dsqrt(Telec(i,j,k))*&
-!                            exp(-(Eion(jj)-Eion(ii))/kboltz/Telec(i,j,k))
-                        colrat(i,j,k,ii,jj)=Colex(jj,ii)*&
-                            exp(-(Eion(jj)-Eion(ii))/kboltz/Telec(i,j,k))
+                        !De-excitation ii -> jj (ii upper) by detailed balance:
+                        !C_ul = C_lu (g_l/g_u) exp(+(E_ion,l - E_ion,u)/kT). (It was C_lu exp(-dE/kT), without the
+                        !weights and with the wrong sign: about 1e-10 of the correct rate for 2 -> 1 at 1e4 K.)
+                        colrat(i,j,k,ii,jj)=Colex(jj,ii)*gweight(jj)/gweight(ii)*&
+                            exp((Eion(jj)-Eion(ii))/kboltz/Telec(i,j,k))
                     endif
                 enddo
                 !Ionisation rates
 !                colrat(i,j,k,ii,6)=Colex(ii,6)*dsqrt(Telec(i,j,k))*exp(-(Eion(6)-Eion(ii))/kboltz/Telec(i,j,k))
-				colrat(i,j,k,ii,n_levels+1)=Colex(ii,n_levels+1)*exp(-(Eion(6)-Eion(ii))/kboltz/Telec(i,j,k))
+				!Ionisation: Colex (eq. 35) already contains the Boltzmann factor. (It was multiplied by
+				!exp(+E_ion/kT), which made ionisation, and recombination built from it below, e^(13.6 eV/kT)
+				!too fast for the ground state: x7e6 at 1e4 K, and nearly independent of temperature.)
+				colrat(i,j,k,ii,n_levels+1)=Colex(ii,n_levels+1)
             enddo
 
             do ii=1,n_levels
@@ -1314,9 +1321,11 @@ enddo
             do ii=1,n_levels
                 photo_cool(i,j,k)=photo_cool(i,j,k)+(rad_cooling_h(tab_loc,ii+1)+(T_e_local-rad_cooling_h(tab_loc,1))*&
                                   (rad_cooling_h(tab_loc+1,ii+1)-rad_cooling_h(tab_loc,ii+1))/&
-                                  (rad_cooling_h(tab_loc+1,1)-rad_cooling_h(tab_loc,1))+& !Photo excess energy
-                                  Eev(ii))*& !Electron base energy
+                                  (rad_cooling_h(tab_loc+1,1)-rad_cooling_h(tab_loc,1)))*& !Photo excess energy
                                   nexcite(i,j,k,n_levels+1)*radrat(i,j,k,n_levels+1,ii) !Include the rate and level populate
+                !Only the electron's kinetic energy is lost by the plasma: the ionisation energy Eev(ii) was taken from
+                !the thermal energy at ionisation (ieloss) or supplied by the photon (photo_heat adds only the excess),
+                !so subtracting it again here counted it twice.
                 !print*,photo_cool(i,j,k),ii,radrat(i,j,k,n_levels+1,ii),nexcite(i,j,k,n_levels+1)
             enddo
         enddo;enddo;enddo
