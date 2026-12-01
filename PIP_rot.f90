@@ -1187,9 +1187,15 @@ enddo
 !print*,Nexcite(1,1,1,:)
 !print*,colrat(1,1,1,6,:)
 !print*,dneutv(1,1,1,:)*dt
-            !(was 1:1:n_levels+1, i.e. start 1, end 1, stride 6: only the ground level was updated, levels 2-5 stayed
-            ! at their initial values)
-            Nexcite(:,:,:,1:n_levels+1)=Nexcite(:,:,:,1:n_levels+1)+dt*dneutv(:,:,:,1:n_levels+1)!/n0
+            !Reaction terms implicit (backward Euler) in each cell, advection explicit:
+            !    (I - dt M) N_new = N_old - dt conv,   M the rate matrix (colrat, radrat).
+            !The explicit update N_new = N_old + dt dneutv was unstable with the (corrected) collisional rates:
+            !transitions between the excited levels of hot, dense plasma are much faster than 1/dt, so the
+            !populations overshot below zero, were clamped, and the time step collapsed. Backward Euler is
+            !stable for any dt, keeps the populations positive (I - dt M is an M-matrix) and conserves their
+            !sum; for small dt*rates it is the explicit update. (dneutv above is still the explicit rate.)
+            !(The old update also used the section 1:1:n_levels+1, i.e. only the ground level.)
+            call levels_backward_euler(dt,conv)
             where (Nexcite>1.e-16)
                 Nexcite = Nexcite
             elsewhere
@@ -1220,6 +1226,55 @@ enddo
 !    enddo;enddo;enddo
 !print*,Nexcite(1,1,1,6),rom(1,1,1),sum(Nexcite(1,1,1,1:5)),roh(1,1,1)
   end subroutine hydrogen_excitation_update
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  subroutine levels_backward_euler(dt,conv)
+  !One backward Euler step of the level populations Nexcite (levels 1..n_levels and the ion) in each cell:
+  !    sum_b [delta_ab + dt sum_c R_ac delta_ab - dt R_ba] N_b,new = N_a,old - dt conv_a,
+  !R_ab = rate a -> b per particle in simulation units (colrat, and radrat with flag_rad >= 2, over
+  !Gm_rec_ref times t_ir). Dense Gaussian elimination with partial pivoting (6 x 6 at most).
+  double precision,intent(in)::dt,conv(ix,jx,kx,n_levels+1)
+  double precision::A(n_levels+1,n_levels+1),b(n_levels+1),R(n_levels+1,n_levels+1),fac,tmp
+  integer::i,j,k,ia,ib,ic,ip,nl
+  nl=n_levels+1
+  do k=1,kx;do j=1,jx;do i=1,ix
+     do ia=1,nl; do ib=1,nl
+        R(ia,ib)=0.d0
+        if (ia.ne.ib) then
+           R(ia,ib)=colrat(i,j,k,ia,ib)
+           if (flag_rad .ge. 2) R(ia,ib)=R(ia,ib)+radrat(i,j,k,ia,ib)
+           R(ia,ib)=R(ia,ib)/Gm_rec_ref*t_ir
+        endif
+     enddo; enddo
+     do ia=1,nl
+        do ib=1,nl
+           A(ia,ib)=-dt*R(ib,ia)
+        enddo
+        A(ia,ia)=1.d0+dt*sum(R(ia,:))
+        b(ia)=Nexcite(i,j,k,ia)-dt*conv(i,j,k,ia)
+     enddo
+     do ic=1,nl   !elimination with partial pivoting
+        ip=ic
+        do ia=ic+1,nl
+           if (abs(A(ia,ic)) .gt. abs(A(ip,ic))) ip=ia
+        enddo
+        if (ip .ne. ic) then
+           do ib=1,nl
+              tmp=A(ic,ib); A(ic,ib)=A(ip,ib); A(ip,ib)=tmp
+           enddo
+           tmp=b(ic); b(ic)=b(ip); b(ip)=tmp
+        endif
+        do ia=ic+1,nl
+           fac=A(ia,ic)/A(ic,ic)
+           A(ia,ic:nl)=A(ia,ic:nl)-fac*A(ic,ic:nl)
+           b(ia)=b(ia)-fac*b(ic)
+        enddo
+     enddo
+     do ia=nl,1,-1   !back substitution
+        b(ia)=(b(ia)-sum(A(ia,ia+1:nl)*b(ia+1:nl)))/A(ia,ia)
+     enddo
+     Nexcite(i,j,k,1:nl)=b(1:nl)
+  enddo;enddo;enddo
+  end subroutine levels_backward_euler
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine IRgetionpot(nde,Te_p,enloss,photo_heat,photo_cool)
