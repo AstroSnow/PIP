@@ -713,6 +713,10 @@ contains
     double precision,intent(in)::var(ix,jx,kx)
     double precision,intent(inout)::der(ix,jx,kx)
     
+    !(Only s_order = 4 and 1 were handled: with s_order = 2 or 3 der was not set at all, so the n-level
+    ! populations were advected with whatever the caller's array held. Now every order other than 4 uses
+    ! the centred difference, and der is zero where it is not computed.)
+    der=0.d0
     !4th order derivative
     if (s_order .eq. 4) then
 	    if(direct.eq.1) then 
@@ -732,8 +736,8 @@ contains
 	       enddo
 	    endif
     endif
-    !1st order derivative
-    if (s_order .eq. 1) then
+    !Centred (2nd order) derivative, for every s_order other than 4
+    if (s_order .ne. 4) then
 	    if(direct.eq.1) then 
 	       do i=2,ix-1 
 		  der(i,:,:)=(var(i+1,:,:) &
