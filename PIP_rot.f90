@@ -1699,7 +1699,9 @@ end subroutine read_rad_cooling_hydrogen
     Eion=Eion/13.6*2.18e-18 !Convert to joules (to be dimensionally correct)
     nstates(n_levels+1)=electron_n
     do i=1,n_levels
-        nstates(i)=(2.d0/electron_n/2.d0*(2.d0*pi*mehat*kbhat*electron_T/hhat/hhat*1.0e14)**(3.d0/2.d0)*&
+        !n_p/n_i = (2 g_p/g_i)/n_e (2 pi m_e k T/h^2)^(3/2) exp(-E_i/kT), g_p=1, g_i=2 i^2.
+        !(The weight g_i was taken as 2 for every level, which made levels i>=2 too small by i^2.)
+        nstates(i)=(2.d0/electron_n/(2.d0*dble(i)**2)*(2.d0*pi*mehat*kbhat*electron_T/hhat/hhat*1.0e14)**(3.d0/2.d0)*&
                    exp(-Eion(i)/kboltz/electron_T))
     enddo
     nstates(1:n_levels)=electron_n/nstates(1:n_levels)
