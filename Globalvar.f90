@@ -71,6 +71,9 @@ use HDF5
   integer,save::ix,jx,kx,nvar_h,nvar_m,margin(3),ndim,ig(3)
 !passive tracers: stored as rho*X in U_m(:,:,:,i_tr0:i_tr0+n_tracer-1)
   integer,save::n_tracer=0,i_tr0=0
+!non-equilibrium ionisation tracers (flag_nei=1: hydrogen levels + protons, see NEI_rot)
+  integer,save::flag_nei=0
+  logical,save::nei_ic_set=.false. !set .true. in an IC that sets the NEI tracers itself
 ! marginz is set to 0 for 2d to let all the 3d codes that use margin work
 
 !timestepping variables

@@ -14,6 +14,8 @@ module initial_rot
   use solver_rot,only:set_coefficients
   use boundary_rot,only:initialize_bnd,PIPbnd
   use Scheme_rot,only:cfl
+  use globalvar,only:flag_nei,nei_ic_set
+  use NEI_rot,only:nei_set_equilibrium
   implicit none
 contains
   !============================================================================
@@ -140,7 +142,11 @@ contains
           call RMI
        case('jetcrosssection')
           call jetcrosssection
+       case('nei_relax')
+          call nei_relax
        end select
+       !NEI tracers start in statistical equilibrium unless the IC set them
+       if(flag_nei.ge.1 .and. .not.nei_ic_set) call nei_set_equilibrium(U_m)
        call set_coefficients(U_h,U_m,0)
        start_t=0.d0
     endif

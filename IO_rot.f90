@@ -16,7 +16,7 @@ module io_rot
        total_iter,flag_amb,dtout,mpi_siz,nt,nmax,output_type,flag_ps,flag_divb,&
        flag_damp,damp_time,flag_rad,flag_ir_type,arb_heat,visc,esav,emsavtime,&
        ac_sav, xi_sav, ion_sav, rec_sav, col_sav, gr_sav, vs_sav, heat_sav, et_sav, ps_sav,&
-       Nexcite,gm_ion_rad,gm_rec_rad,n_tracer,i_tr0, &
+       Nexcite,gm_ion_rad,gm_rec_rad,n_tracer,i_tr0,flag_nei, &
        file_id, plist_id, hdf5_error, filespace_id, memspace_id,&
        dimsFile, dimsMem, start_stop, hdf5_offset, neighbor, ig, ion_pot,colrat,radrat,&
        n_levels,flag_photo_heating,heat_photon,cool_photon
@@ -372,6 +372,12 @@ contains
       do i=1,n_tracer
          write(file_m(i_tr0+i-1),"(a2,i2.2)") 'tr',i
       enddo
+      if(flag_nei.ge.1) then  !hydrogen levels nh1..nhN and protons nhii (rho*X = n/n0)
+         do i=1,n_tracer-1
+            write(file_m(i_tr0+i-1),"(a2,i0)") 'nh',i
+         enddo
+         file_m(i_tr0+n_tracer-1)='nhii'
+      endif
     endif
     if(flag_pip.eq.1.or.flag_mhd.eq.0) then
       allocate(file_h(nvar_h))
