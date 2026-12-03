@@ -52,6 +52,10 @@ Fixed issues are in the git history; this file lists what is still open.
 
 ## Other
 
+- `cfl_mhd` starts from `dt_min=10.0`, so the time step never exceeds 10 code
+  units, whatever the CFL condition and `safety`. In coarse runs (e.g.
+  shock_tube_ion with 2048 cells, CFL dt ~16) dt is this cap, not the CFL value.
+
 - Restart with `indir` different from `outdir` stops at the end of the run:
   `epilogue` opens `outdir/config.txt`, which a restart does not create.
 - The Makefile has no module dependencies: after changing a module run
