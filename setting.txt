@@ -41,6 +41,7 @@ Orszag_Tang:flag_ini; flag for initial setting
 1:flag_divb; flag for divB cleaning (0: no cleaning, 1:9-wave, 2:iterative 9-wave)
 0.7 :db_clean; paramter for divb cleaning
 0.1 :b_cr; paramter for divb cleaning
+-1:domain_x; optional domain length in x (code units) for ICs that support it (shock_tube_ion); <=0: IC default
 0:n_tracer; number of passive tracers rho*X (MHD only; stored in U_m after B/psi, output as tr01,tr02,...)
 0:flag_nei; non-equilibrium ionisation tracers (0:off, 1:hydrogen nlevels bound levels + protons, MHD only, HLL branch; output nh1..,nhii; rates use flag_rad and T_norm[K], n_norm[m^-3], L_norm[m])
 1:nei_merge; NEI with nei_order=2: merge the reaction half steps of consecutive steps (1: yes, faster; 0: no); completed before every output

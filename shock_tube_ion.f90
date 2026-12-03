@@ -5,7 +5,7 @@ subroutine shock_tube_ion
        x,y,z,dx,dy,dz,n_fraction,debug_direction,debug_option,T0,n0,Nexcite,&
        f_p_ini,f_p_p_ini,n0fac,Gm_rec_ref,colrat,gm_ion,gm_rec,expinttab,nexcite0,n_levels,&
        flag_rad,radrat,rad_temp,gm_rec_rad,gm_ion_rad,&
-       flag_nei,flag_nei_fb,nei_ic_set,i_tr0,n_tracer
+       flag_nei,flag_nei_fb,nei_ic_set,i_tr0,n_tracer,domain_x
   use scheme_rot,only:pv2cq_mhd,pv2cq_hd,get_Te_MHD
   use model_rot, only:set_coordinate,setcq
   use PIP_rot, only:get_col_ion_coeff,expintread,get_radrat_fixed
@@ -127,6 +127,7 @@ call expintread
   !Set coordinate (uniform grid)--------------------------
   !!set lower and upper coordinate
   start(1)=0.0d0 ;end(1)=100000.0d0          !400.0d0/f_p
+  if(domain_x.gt.0.d0) end(1)=domain_x        !optional shorter domain (setting domain_x)
   start(2)=-1.0d0 ;end(2)=1.0d0
   start(3)=-1.0d0 ;end(3)=1.0d0
   call set_coordinate(start,end)
