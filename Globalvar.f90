@@ -69,6 +69,8 @@ use HDF5
 
 !for coordinate system
   integer,save::ix,jx,kx,nvar_h,nvar_m,margin(3),ndim,ig(3)
+!passive tracers: stored as rho*X in U_m(:,:,:,i_tr0:i_tr0+n_tracer-1)
+  integer,save::n_tracer=0,i_tr0=0
 ! marginz is set to 0 for 2d to let all the 3d codes that use margin work
 
 !timestepping variables
