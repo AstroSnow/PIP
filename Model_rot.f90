@@ -22,7 +22,7 @@ module model_rot
        vd_cri,j_cri,flag_damp,damp_time,flag_rad, T0, n0, L0,flag_IR_type, &
        flag_visc, nu_0, esav, emsavtime, rad_temp, &
 	ac_sav, xi_sav, ion_sav, rec_sav, col_sav, gr_sav, vs_sav, heat_sav, et_sav, ps_sav,&
-	U_m_backup,U_h_backup,n_levels,flag_photo_heating,n_tracer,i_tr0,flag_nei,flag_nei_fb
+	U_m_backup,U_h_backup,n_levels,flag_photo_heating,n_tracer,i_tr0,flag_nei,flag_nei_fb,nei_order
   use scheme_rot,only:pv2cq_mhd,pv2cq_hd
   use HC_rot,only:initialize_HC
   use Res_rot,only:initialize_resistivity
@@ -247,6 +247,8 @@ subroutine get_parameters
         read(tmp(1:ind_e-1),*)flag_nei
      else if(key.eq.'flag_nei_fb') then
         read(tmp(1:ind_e-1),*)flag_nei_fb
+     else if(key.eq.'nei_order') then
+        read(tmp(1:ind_e-1),*)nei_order
      endif
      !Make config is delegated to mod.IO_rot sub.mk_config
 !     if(flag_mpi.eq.0 .or. my_rank.eq.0) then

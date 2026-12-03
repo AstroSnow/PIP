@@ -24,9 +24,14 @@ module NEI_rot
 !     protons) is exchanged with the thermal energy (U_m(:,:,:,5)), so
 !     thermal + potential energy is conserved. E_pot is carried by the
 !     advected tracers.
-!   The reaction step is fully implicit in X, T and n_e (damped
-!   fixed-point iteration); if it does not converge, or the thermal
-!   energy would become negative, the step is split into substeps.
+!
+! Time integration (nei_order):
+!   1: Lie splitting (reactions after the MHD step), backward Euler.
+!   2 (default): Strang splitting (dt/2 reactions, MHD step, dt/2
+!      reactions; main.f90) with TR-BDF2 for the reactions: second order.
+! The reaction stages are implicit in X, T and n_e (damped fixed-point
+! iteration); if they do not converge, or with feedback the thermal
+! energy would become negative, the step is split into substeps.
 !
 ! Units (T_norm, n_norm, L_norm in setting.txt):
 !   Te  = 0.5*gm*p/rho (get_Te_MHD), T = T0*Te (passive) or
@@ -43,10 +48,9 @@ module NEI_rot
 !     not in the feedback yet).
 !   - other modules (heat conduction, radiative losses) still use the
 !     fully ionised temperature 0.5*gm*p/rho.
-!   - first order in time (Lie splitting, backward Euler).
 !====================================================================
   use globalvar,only:ix,jx,kx,nvar_m,gm,T0,n0,L0,n_levels,n_tracer,i_tr0,&
-       flag_nei,flag_nei_fb,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
+       flag_nei,flag_nei_fb,nei_order,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
        pr_lim
   use PIP_rot,only:get_col_ion_coeff,get_radrat_fixed,expintread
   implicit none
@@ -98,6 +102,11 @@ contains
           print*,'NEI: feedback on (EOS with X_p, ionisation/excitation energy)'
        else
           print*,'NEI: passive tracers (no feedback)'
+       endif
+       if(nei_order.ge.2) then
+          print*,'NEI: second order in time (Strang splitting, TR-BDF2)'
+       else
+          print*,'NEI: first order in time (Lie splitting, backward Euler)'
        endif
        if(flag_rad.ge.2) print*,'NEI: radiative rates on, T_rad=',rad_temp
     endif
@@ -183,9 +192,10 @@ contains
     R=R*nei_t0
   end subroutine cell_rates
 
-  !! Backward-Euler step of all cells with the rates in colrat: X0 -> X
-  subroutine be_step(h,X0,X)
-    double precision,intent(in)::h,X0(ix,jx,kx,n_levels+1)
+  !! Linear stage in all cells with the rates in colrat: (I - hc*M) X = rhs,
+  !! then X clipped at 0 and normalised (sum rhs = 1 and M conserves the sum)
+  subroutine lin_stage(hc,rhs,X)
+    double precision,intent(in)::hc,rhs(ix,jx,kx,n_levels+1)
     double precision,intent(out)::X(ix,jx,kx,n_levels+1)
     double precision::R(n_levels+1,n_levels+1),Amat(n_levels+1,n_levels+1),b(n_levels+1)
     integer::i,j,k,a,nl
@@ -193,101 +203,158 @@ contains
     do k=1,kx; do j=1,jx; do i=1,ix
        call cell_rates(i,j,k,R)
        do a=1,nl
-          Amat(a,:)=-h*R(:,a)
-          Amat(a,a)=1.d0+h*sum(R(a,:))
+          Amat(a,:)=-hc*R(:,a)
+          Amat(a,a)=1.d0+hc*sum(R(a,:))
        enddo
-       b=X0(i,j,k,:)
+       b=rhs(i,j,k,:)
        call gauss_solve(nl,Amat,b)
        b=max(b,0.d0)
        X(i,j,k,:)=b/sum(b)
     enddo; enddo; enddo
-  end subroutine be_step
+  end subroutine lin_stage
 
-  !! One operator-split step of the level populations (call once per step)
+  !! F = M X in all cells with the rates in colrat (code units)
+  subroutine rate_apply(X,F)
+    double precision,intent(in)::X(ix,jx,kx,n_levels+1)
+    double precision,intent(out)::F(ix,jx,kx,n_levels+1)
+    double precision::R(n_levels+1,n_levels+1)
+    integer::i,j,k,a
+    do k=1,kx; do j=1,jx; do i=1,ix
+       call cell_rates(i,j,k,R)
+       do a=1,n_levels+1
+          F(i,j,k,a)=sum(R(:,a)*X(i,j,k,:))-X(i,j,k,a)*sum(R(a,:))
+       enddo
+    enddo; enddo; enddo
+  end subroutine rate_apply
+
+  !! Rates (colrat) for the state X: n_e = x_p n_H and T from the thermal energy
+  !! eth = eth0 - rho*(epot(X)-epot0) with feedback, eth = eth0 otherwise.
+  !! ok=.false. if the thermal energy would not stay positive.
+  subroutine state_rates(X,rho,eth0,ep0,ok)
+    double precision,intent(in)::X(ix,jx,kx,n_levels+1),rho(ix,jx,kx)
+    double precision,intent(in)::eth0(ix,jx,kx),ep0(ix,jx,kx)
+    logical,intent(out)::ok
+    double precision::eth(ix,jx,kx),ep(ix,jx,kx),Tphys(ix,jx,kx)
+    integer::nl
+    nl=n_levels+1
+    ok=.true.
+    eth=eth0
+    if(flag_nei_fb.ge.1) then
+       call nei_epot(X,ep)
+       eth=eth0-rho*(ep-ep0)
+       if(minval(eth).le.pr_lim/(gm-1.d0)) then
+          ok=.false.
+          return
+       endif
+    endif
+    call nei_temperature(rho,eth,X(:,:,:,nl),Tphys)
+    Nexcite=X
+    call nei_rates(Tphys,X(:,:,:,nl)*rho*n0)
+  end subroutine state_rates
+
+  !! Implicit stage X = rhs + hc*M(T(X),n_e(X)) X, solved by (damped)
+  !! fixed-point iteration on the rates starting from Xguess.
+  !! single=.true.: one pass with the rates at Xguess (linearly implicit).
+  subroutine implicit_stage(hc,rhs,Xguess,rho,eth0,ep0,single,X,ok)
+    double precision,intent(in)::hc,rhs(ix,jx,kx,n_levels+1),Xguess(ix,jx,kx,n_levels+1)
+    double precision,intent(in)::rho(ix,jx,kx),eth0(ix,jx,kx),ep0(ix,jx,kx)
+    logical,intent(in)::single
+    double precision,intent(out)::X(ix,jx,kx,n_levels+1)
+    logical,intent(out)::ok
+    double precision::Xnew(ix,jx,kx,n_levels+1),change,w
+    integer::it
+    X=Xguess
+    do it=1,fb_itmax
+       call state_rates(X,rho,eth0,ep0,ok)
+       if(.not.ok) return
+       call lin_stage(hc,rhs,Xnew)
+       if(single) then
+          X=Xnew
+          return
+       endif
+       change=maxval(abs(Xnew-X)/max(Xnew,1.d-6))
+       w=1.d0
+       if(it.gt.fb_undamped) w=0.5d0
+       X=(1.d0-w)*X+w*Xnew
+       if(change.lt.fb_tol) return
+    enddo
+    ok=.false.
+  end subroutine implicit_stage
+
+  !! Advance the level populations over dt (nei_order=1: call once per step
+  !! after the MHD step; nei_order=2: call with dt/2 before and after it).
+  !! Substeps are used if a step fails (no convergence, or with feedback a
+  !! thermal energy that would become negative).
   subroutine nei_update(U,dt)
     double precision,intent(inout)::U(ix,jx,kx,nvar_m)
     double precision,intent(in)::dt
-    double precision::Tphys(ix,jx,kx),eth(ix,jx,kx),X(ix,jx,kx,n_levels+1),X0(ix,jx,kx,n_levels+1)
     double precision::Utmp(ix,jx,kx,nvar_m)
-    integer::nl,nsub,isub
+    integer::nsub,isub
     logical::ok
     if(flag_nei.le.0) return
-    nl=n_levels+1
-    call nei_get_X(U,X0)
-    if(flag_nei_fb.le.0) then
-       !! passive: rates at the start-of-step T and n_e
-       call nei_eth(U,eth)
-       call nei_temperature(U(:,:,:,1),eth,X0(:,:,:,nl),Tphys)
-       Nexcite=X0
-       call nei_rates(Tphys,X0(:,:,:,nl)*U(:,:,:,1)*n0)
-       call be_step(dt,X0,X)
-       call nei_put_X(U,X)
-       return
-    endif
-    !! feedback: implicit in X, T, n_e; substeps if needed
     nsub=1
     do
        Utmp=U
        ok=.true.
        do isub=1,nsub
-          call nei_step_fb(Utmp,dt/dble(nsub),ok)
+          call nei_step(Utmp,dt/dble(nsub),ok)
           if(.not.ok) exit
        enddo
        if(ok) exit
        nsub=2*nsub
        if(nsub.gt.fb_maxsub) then
-          print*,'NEI feedback step failed with',fb_maxsub,' substeps on rank',my_rank
+          print*,'NEI reaction step failed with',fb_maxsub,' substeps on rank',my_rank
           stop
        endif
     enddo
     U=Utmp
   end subroutine nei_update
 
-  !! Implicit reaction step with feedback over h:
-  !!   X = X0 + h M(T,n_e) X,  eth = eth0 - rho (epot(X) - epot(X0)),
-  !!   T = T(eth, x_p), n_e = x_p n_H, all at the end of the step.
-  subroutine nei_step_fb(U,h,ok)
+  !! One reaction step over h:
+  !!  nei_order=1: backward Euler, X1 = X0 + h f(X1)
+  !!    (passive: rates at the start state; feedback: fully implicit in X,T,n_e)
+  !!  nei_order=2: TR-BDF2 (Bank et al. 1985), L-stable and second order,
+  !!    g = 2-sqrt(2):
+  !!    X* = X0 + (g h/2) (f(X0) + f(X*))
+  !!    X1 = [X* - (1-g)^2 X0]/(g(2-g)) + h (1-g)/(2-g) f(X1)
+  !!  f(X) = M(T(X),n_e(X)) X. Both keep sum X = 1. With feedback the thermal
+  !!  energy changes by -rho*(epot(X1)-epot(X0)), conserving the total energy.
+  subroutine nei_step(U,h,ok)
     double precision,intent(inout)::U(ix,jx,kx,nvar_m)
     double precision,intent(in)::h
     logical,intent(out)::ok
-    double precision::X0(ix,jx,kx,n_levels+1),Xit(ix,jx,kx,n_levels+1),Xnew(ix,jx,kx,n_levels+1)
-    double precision::eth0(ix,jx,kx),eth(ix,jx,kx),ep0(ix,jx,kx),ep(ix,jx,kx)
-    double precision::Tphys(ix,jx,kx),rho(ix,jx,kx),change,w
-    integer::it,nl
-    nl=n_levels+1
+    double precision::X0(ix,jx,kx,n_levels+1),Xs(ix,jx,kx,n_levels+1),X1(ix,jx,kx,n_levels+1)
+    double precision::rhs(ix,jx,kx,n_levels+1),F0(ix,jx,kx,n_levels+1)
+    double precision::eth0(ix,jx,kx),ep0(ix,jx,kx),ep(ix,jx,kx),rho(ix,jx,kx),g
     rho=U(:,:,:,1)
     call nei_get_X(U,X0)
     call nei_eth(U,eth0)
     call nei_epot(X0,ep0)
-    Xit=X0
-    ok=.false.
-    do it=1,fb_itmax
-       call nei_epot(Xit,ep)
-       eth=eth0-rho*(ep-ep0)
-       if(minval(eth).le.pr_lim/(gm-1.d0)) return
-       call nei_temperature(rho,eth,Xit(:,:,:,nl),Tphys)
-       Nexcite=Xit
-       call nei_rates(Tphys,Xit(:,:,:,nl)*rho*n0)
-       call be_step(h,X0,Xnew)
-       change=maxval(abs(Xnew-Xit)/max(Xnew,1.d-6))
-       w=1.d0
-       if(it.gt.fb_undamped) w=0.5d0
-       Xit=(1.d0-w)*Xit+w*Xnew
-       if(change.lt.fb_tol) then
-          ok=.true.
-          exit
-       endif
-    enddo
-    if(.not.ok) return
-    call nei_epot(Xit,ep)
-    eth=eth0-rho*(ep-ep0)
-    if(minval(eth).le.pr_lim/(gm-1.d0)) then
-       ok=.false.
-       return
+    if(nei_order.le.1) then
+       call implicit_stage(h,X0,X0,rho,eth0,ep0,flag_nei_fb.le.0,X1,ok)
+       if(.not.ok) return
+    else
+       g=2.d0-sqrt(2.d0)
+       call state_rates(X0,rho,eth0,ep0,ok)
+       if(.not.ok) return
+       call rate_apply(X0,F0)
+       rhs=X0+0.5d0*g*h*F0
+       call implicit_stage(0.5d0*g*h,rhs,X0,rho,eth0,ep0,.false.,Xs,ok)
+       if(.not.ok) return
+       rhs=(Xs-(1.d0-g)**2*X0)/(g*(2.d0-g))
+       call implicit_stage(h*(1.d0-g)/(2.d0-g),rhs,Xs,rho,eth0,ep0,.false.,X1,ok)
+       if(.not.ok) return
     endif
-    U(:,:,:,5)=U(:,:,:,5)-rho*(ep-ep0)
-    call nei_put_X(U,Xit)
-  end subroutine nei_step_fb
+    if(flag_nei_fb.ge.1) then
+       call nei_epot(X1,ep)
+       if(minval(eth0-rho*(ep-ep0)).le.pr_lim/(gm-1.d0)) then
+          ok=.false.
+          return
+       endif
+       U(:,:,:,5)=U(:,:,:,5)-rho*(ep-ep0)
+    endif
+    call nei_put_X(U,X1)
+  end subroutine nei_step
 
   !! Statistical equilibrium at the local thermal state. With feedback the
   !! temperature from the (fixed) thermal energy depends on x_p and is iterated
