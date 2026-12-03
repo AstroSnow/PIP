@@ -1,14 +1,18 @@
 subroutine nei_relax
 !====================================================================
 ! NEI relaxation test (flag_ini='nei_relax', flag_eqs=MHD, flag_nei=1).
-! Uniform static plasma at T = T_norm (Te=1, rho=1, periodic box).
+! Uniform static plasma at T = T_norm (rho=1, periodic box).
 ! The hydrogen level populations start in statistical equilibrium for
 ! T_init = debug_parameter*T_norm (debug_parameter<=0: T_init=T_norm,
 ! i.e. an equilibrium-preservation test) and relax towards
-! equilibrium at T_norm.
+! equilibrium. Passive (flag_nei_fb=0): T stays T_norm. Feedback
+! (flag_nei_fb=1): the pressure is set to (1+x_p) n_H k T_norm so the
+! initial temperature is T_norm; T then evolves with the ionisation
+! energy at constant total (thermal + ionisation/excitation) energy.
 !====================================================================
   use globalvar,only:ix,jx,kx,U_m,flag_bnd,dtout,tend,T0,&
-       flag_mhd,flag_pip,flag_nei,debug_parameter,gm,nei_ic_set
+       flag_mhd,flag_pip,flag_nei,debug_parameter,gm,nei_ic_set,&
+       flag_nei_fb,i_tr0,n_tracer
   use model_rot, only:set_coordinate,setcq
   use NEI_rot, only:nei_set_equilibrium_T
   implicit none
@@ -51,6 +55,12 @@ subroutine nei_relax
   endif
   call nei_set_equilibrium_T(U_m,Tinit)
   nei_ic_set=.true.
+
+  !! with feedback: p = (1+x_p) n_H k T_norm, i.e. Te=0.5*gm*p/rho=(1+x_p)/2
+  if(flag_nei_fb.ge.1) then
+     P_m=(1.0d0+U_m(:,:,:,i_tr0+n_tracer-1)/U_m(:,:,:,1))*ro_m/gm
+     U_m(:,:,:,5)=P_m/(gm-1.0d0)+0.5d0*(B_x**2+B_y**2+B_z**2)
+  endif
 
   if(tend.lt.0.0) tend=1.0d0
   if(dtout.lt.0.0) dtout=tend/10.0d0
