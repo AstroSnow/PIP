@@ -77,6 +77,8 @@ use HDF5
   integer,save::nei_tab=1   !1: tabulated collisional rates, 0: evaluated directly
   integer,save::nei_merge=1 !nei_order=2: 1 merges the two reaction half steps between consecutive steps
   logical,save::nei_ic_set=.false. !set .true. in an IC that sets the NEI tracers itself
+!optional domain length in x for initial conditions that support it (<=0: IC default)
+  double precision,save::domain_x=-1.d0
 ! marginz is set to 0 for 2d to let all the 3d codes that use margin work
 
 !timestepping variables
