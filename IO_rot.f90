@@ -21,7 +21,7 @@ module io_rot
        dimsFile, dimsMem, start_stop, hdf5_offset, neighbor, ig, ion_pot,colrat,radrat,&
        n_levels,flag_photo_heating,heat_photon,cool_photon
   use mpi_rot,only:end_mpi
-  use NEI_rot,only:nei_diagnostics
+  use NEI_rot,only:nei_diagnostics,nei_complete
   use IOT_rot,only:initialize_IOT,get_next_output
   use Util_rot,only:get_word,get_value_integer
   use HDF5
@@ -65,6 +65,8 @@ contains
 
     ! output variables
     if((time.ge.get_next_output(nout,time,esav)) .or. (out.eq.1) .or. (outesav.eq.1)) then
+      !NEI: complete a pending (merged) reaction half step before writing
+      if(flag_nei.ge.1) call nei_complete(U_h,U_m)
       end_time=MPI_Wtime()
 
       if(flag_mpi.eq.0 .or.my_rank.eq.0) &
