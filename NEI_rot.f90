@@ -57,10 +57,12 @@ module NEI_rot
        flag_nei,flag_nei_fb,nei_order,nei_tab,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
        pr_lim
   use PIP_rot,only:get_col_ion_coeff,get_radrat_fixed,expintread
+  use Boundary_rot,only:PIPbnd
   implicit none
   private
   public :: initialize_nei,nei_update,nei_set_equilibrium,nei_set_equilibrium_T,&
-       nei_diagnostics,nei_rates,nei_t0,nei_v0,nei_T_floor,nei_eps_code
+       nei_diagnostics,nei_rates,nei_complete,nei_dt_pending,&
+       nei_t0,nei_v0,nei_T_floor,nei_eps_code
 
   double precision,parameter :: kboltz=1.380649d-23, m_proton=1.67262192d-27
   double precision,parameter :: eV=1.602176634d-19
@@ -72,6 +74,10 @@ module NEI_rot
   integer,parameter :: fb_itmax=40, fb_undamped=6, fb_maxsub=4096
   double precision,parameter :: fb_tol=1.d-9
   double precision,save :: nei_t0=0.d0, nei_v0=0.d0
+  !! Reaction time still owed after the MHD step (Strang splitting with merged
+  !! half steps, nei_merge=1): added to the next step's first half step, and
+  !! completed by nei_complete before every output and at the end of the run.
+  double precision,save :: nei_dt_pending=0.d0
   !! potential energy of each level relative to the ground state, in code
   !! units per unit rho: E_pot(code) = rho * sum_k X_k nei_eps_code(k)
   double precision,allocatable,save :: nei_eps_code(:)
@@ -435,6 +441,15 @@ contains
     enddo
     U=Utmp
   end subroutine nei_update
+
+  !! Complete the pending reaction half step (before an output or the end)
+  subroutine nei_complete(U_h,U_m)
+    double precision,intent(inout)::U_h(:,:,:,:),U_m(ix,jx,kx,nvar_m)
+    if(flag_nei.le.0 .or. nei_dt_pending.le.0.d0) return
+    call nei_update(U_m,nei_dt_pending)
+    nei_dt_pending=0.d0
+    call PIPbnd(U_h,U_m,0)
+  end subroutine nei_complete
 
   !! One reaction step over h:
   !!  nei_order=1: backward Euler, X1 = X0 + h f(X1)

@@ -18,9 +18,9 @@ program main
   use solver_rot,only:run_solver
   use scheme_rot,only:cfl
   use pip_rot,only:set_IR
-  use globalvar,only:flag_nei,nei_order
+  use globalvar,only:flag_nei,nei_order,nei_merge
   use boundary_rot,only:PIPbnd
-  use nei_rot,only:nei_update
+  use nei_rot,only:nei_update,nei_complete,nei_dt_pending
   implicit none
   double precision::dtnew,dtmod,dt_nei1
   dtmod=1.d0
@@ -44,15 +44,25 @@ program main
      ! Time intergration  -----------------------------------------------
      !NEI level populations, operator split. nei_order=2: Strang splitting,
      !dt/2 before and after the MHD step (the second part completes dt, which
-     !the solver may change, e.g. super time stepping); nei_order=1: after it.
+     !the solver may change, e.g. super time stepping); with nei_merge=1 the
+     !second half is merged with the next step's first half (nei_dt_pending,
+     !completed before every output, see output/nei_complete).
+     !nei_order=1: after the MHD step.
      dt_nei1=0.d0
      if(flag_nei.ge.1 .and. nei_order.ge.2) then
         dt_nei1=0.5d0*dt
-        call nei_update(U_m,dt_nei1)
+        call nei_update(U_m,nei_dt_pending+dt_nei1)
+        nei_dt_pending=0.d0
         call PIPbnd(U_h,U_m,0)
      endif
      call run_solver(U_h,U_m)
-     if(flag_nei.ge.1) call nei_update(U_m,dt-dt_nei1)
+     if(flag_nei.ge.1) then
+        if(nei_order.ge.2 .and. nei_merge.ge.1) then
+           nei_dt_pending=dt-dt_nei1
+        else
+           call nei_update(U_m,dt-dt_nei1)
+        endif
+     endif
      !Check change in dt
      if((flag_IR.ge.1) .and. (flag_pip.ge.1)) then
        call set_IR(U_h,U_m)       
@@ -82,6 +92,7 @@ program main
   !----------------------------------------------------------------------|
   ! End of simulation
   !----------------------------------------------------------------------|
+  if(flag_nei.ge.1) call nei_complete(U_h,U_m)
   print *, my_rank, tend,time
   call epilogue  
 end program main
