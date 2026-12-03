@@ -25,6 +25,12 @@ Fixed issues are in the git history; this file lists what is still open.
 - Rates are evaluated at T >= 1500 K (table limit of `expintcalc/colexp.dat`);
   above ~1e5 K the excitation rates between the upper levels use extrapolated
   table values.
+- The direct evaluation of the collisional ionisation rates
+  (`get_col_ion_coeff`, exponential integrals from `expintcalc/colexp.dat`)
+  has numerical noise: the scatter of ln R about a smooth fit is ~1e-2 for
+  ground-state ionisation below 2500 K, 2e-3 at 4000-8000 K, 5e-4 at
+  0.8-2e4 K and 8e-5 above (excitation rates: ~1e-5). Physically negligible,
+  but it is the accuracy limit of the rate table (`nei_tab=1`).
 - Single-precision constants in the existing rate code (`2.18e-18`, `1.0e14`)
   limit the agreement with Saha-Boltzmann to ~1e-6.
 
