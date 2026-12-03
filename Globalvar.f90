@@ -73,6 +73,7 @@ use HDF5
   integer,save::n_tracer=0,i_tr0=0
 !non-equilibrium ionisation tracers (flag_nei=1: hydrogen levels + protons, see NEI_rot)
   integer,save::flag_nei=0,flag_nei_fb=0 !flag_nei_fb=1: feedback on the plasma (EOS, energy)
+  integer,save::nei_order=2 !1: Lie splitting + backward Euler, 2: Strang splitting + TR-BDF2
   logical,save::nei_ic_set=.false. !set .true. in an IC that sets the NEI tracers itself
 ! marginz is set to 0 for 2d to let all the 3d codes that use margin work
 

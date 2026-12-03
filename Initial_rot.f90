@@ -144,6 +144,8 @@ contains
           call jetcrosssection
        case('nei_relax')
           call nei_relax
+       case('nei_wave')
+          call nei_wave
        end select
        !NEI tracers start in statistical equilibrium unless the IC set them
        if(flag_nei.ge.1 .and. .not.nei_ic_set) call nei_set_equilibrium(U_m)
