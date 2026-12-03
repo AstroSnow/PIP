@@ -33,6 +33,9 @@ module NEI_rot
 ! iteration); if they do not converge, or with feedback the thermal
 ! energy would become negative, the step is split into substeps.
 !
+! Output (flag_nei>=1): tracers nh1..nhN, nhii (rho*X), and diagnostics
+! T_nei [K] and ne_nei [m^-3] (nei_diagnostics; not read on restart).
+!
 ! Units (T_norm, n_norm, L_norm in setting.txt):
 !   Te  = 0.5*gm*p/rho (get_Te_MHD), T = T0*Te (passive) or
 !         T = T0*Te*2/(1+X_p) (feedback)                    [K]
@@ -46,8 +49,9 @@ module NEI_rot
 !     thin, fixed-T_rad rates (get_radrat_fixed); to be revisited (Lyman
 !     continuum optical thickness, photo-heating/cooling energy terms are
 !     not in the feedback yet).
-!   - other modules (heat conduction, radiative losses) still use the
-!     fully ionised temperature 0.5*gm*p/rho.
+!   - heat conduction uses the NEI temperature with feedback (HC_rot
+!     hc_rho_c); any new temperature-dependent module must do the same
+!     (T from p = (1+x_p) n_H k T). Conductivity is still Spitzer.
 !====================================================================
   use globalvar,only:ix,jx,kx,nvar_m,gm,T0,n0,L0,n_levels,n_tracer,i_tr0,&
        flag_nei,flag_nei_fb,nei_order,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
@@ -56,7 +60,7 @@ module NEI_rot
   implicit none
   private
   public :: initialize_nei,nei_update,nei_set_equilibrium,nei_set_equilibrium_T,&
-       nei_t0,nei_v0,nei_T_floor,nei_eps_code
+       nei_diagnostics,nei_t0,nei_v0,nei_T_floor,nei_eps_code
 
   double precision,parameter :: kboltz=1.380649d-23, m_proton=1.67262192d-27
   double precision,parameter :: eV=1.602176634d-19
@@ -130,6 +134,19 @@ contains
     if(flag_nei_fb.ge.1) Tphys=Tphys*2.d0/(1.d0+xp)
     Tphys=max(Tphys,nei_T_floor)
   end subroutine nei_temperature
+
+  !! Diagnostics for output: temperature [K] (not floored; EOS with x_p when
+  !! flag_nei_fb>=1, fully ionised otherwise) and electron density x_p n_H [m^-3]
+  subroutine nei_diagnostics(U,Tphys,ne)
+    double precision,intent(in)::U(ix,jx,kx,nvar_m)
+    double precision,intent(out)::Tphys(ix,jx,kx),ne(ix,jx,kx)
+    double precision::eth(ix,jx,kx),X(ix,jx,kx,n_levels+1)
+    call nei_get_X(U,X)
+    call nei_eth(U,eth)
+    Tphys=T0*0.5d0*gm*(gm-1.d0)*eth/U(:,:,:,1)
+    if(flag_nei_fb.ge.1) Tphys=Tphys*2.d0/(1.d0+X(:,:,:,n_levels+1))
+    ne=X(:,:,:,n_levels+1)*U(:,:,:,1)*n0
+  end subroutine nei_diagnostics
 
   !! Rates R(a,b) [s^-1] for all cells into colrat (+radrat)
   subroutine nei_rates(Tphys,ne)

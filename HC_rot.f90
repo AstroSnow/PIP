@@ -2,7 +2,8 @@ module HC_rot
   use globalvar,only:ix,jx,kx,kapper,dx,dy,dz,dxc,dyc,dzc,gm,margin,ndim,&
        flag_mhd,dt,dt_cnd,nt,hc_split,hc_sch,hc_max,x,y,z,sor_omega,total_iter,&
        neighbor,mpi_siz,total_prc,my_rank,x,y,z,tiny,hc_type,flag_mpi,flag_bnd,&
-       safety_cnd,nsub_max,time,pr_lim,ro_lim,flag_cyl
+       safety_cnd,nsub_max,time,pr_lim,ro_lim,flag_cyl,&
+       flag_nei,flag_nei_fb,i_tr0,n_tracer
   use scheme_rot,only:cq2pv_hd,pv2cq_hd,cq2pv_mhd,pv2cq_mhd
   use MPI_rot,only:mpi_double_interface
   use boundary_rot,only:PIPbnd,bnd_energy
@@ -16,6 +17,20 @@ module HC_rot
   integer ierr,status(6)
   double precision,parameter::error=1.0d-5,epsi=1.0d-5
 contains
+  !! Density that sets the heat capacity: rho_c = rho*(1+x_p)/2 with NEI
+  !! feedback (p = (1+x_p) n_H k T), rho otherwise. With it te = gm*p/rho_c
+  !! is the true temperature (in the usual te units) and the thermal energy
+  !! is rho_c*te/(gm*(gm-1)); x_p is frozen during heat conduction.
+  subroutine hc_rho_c(U,nvar,ro,roc)
+    integer,intent(in)::nvar
+    double precision,intent(in)::U(ix,jx,kx,nvar),ro(ix,jx,kx)
+    double precision,intent(out)::roc(ix,jx,kx)
+    roc=ro
+    if(flag_nei.ge.1 .and. flag_nei_fb.ge.1 .and. nvar.ge.i_tr0+n_tracer-1) then
+       roc=ro*0.5d0*(1.d0+U(:,:,:,i_tr0+n_tracer-1)/U(:,:,:,1))
+    endif
+  end subroutine hc_rho_c
+
   subroutine initialize_HC(flag_hc)
     integer,intent(inout)::flag_hc
     if(flag_hc.eq.0) return
@@ -67,7 +82,7 @@ contains
   subroutine HC(U,nvar,mhd)
     integer,intent(in)::nvar,mhd
     double precision,intent(inout)::U(ix,jx,kx,nvar)
-    double precision ro(ix,jx,kx),pr(ix,jx,kx),te(ix,jx,kx)
+    double precision ro(ix,jx,kx),pr(ix,jx,kx),te(ix,jx,kx),roc(ix,jx,kx)
     double precision vx(ix,jx,kx),vy(ix,jx,kx),vz(ix,jx,kx)
     double precision bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx)
     double precision matrix(ix,jx,kx,n_hc),source(ix,jx,kx)
@@ -80,12 +95,13 @@ contains
        call cq2pv_hd(ro,vx,vy,vz,pr,U)
     endif
 
-    te=gm*(pr/ro)    
+    call hc_rho_c(U,nvar,ro,roc)
+    te=gm*(pr/roc)    
 
     !set matrix and source term  
     
     if(total_prc.ge.2) then       
-       call mpiBND(ro,2)
+       call mpiBND(roc,2)
        call mpiBND(te,2)
        call mpiBND(bx,2)
        call mpiBND(by,2)
@@ -97,15 +113,15 @@ contains
        case(1)
           if(ndim.eq.1) then
 !             call set_matrix_source_MHD2D5(matrix,source,ro,te,bx,by,bz)
-             call set_matrix_source_1D(matrix,source,ro,te)
+             call set_matrix_source_1D(matrix,source,roc,te)
           else if(ndim.eq.2) then
-             call set_matrix_source_MHD2D5(matrix,source,ro,te,bx,by,bz)
+             call set_matrix_source_MHD2D5(matrix,source,roc,te,bx,by,bz)
           else 
 !             call set_matrix_source_MHD3D7(matrix,source,ro,te,bx,by,bz)
           endif
        case(2)
           if(ndim.eq.2) then             
-             call set_matrix_source_MHD2D9(matrix,source,ro,te,bx,by,bz)
+             call set_matrix_source_MHD2D9(matrix,source,roc,te,bx,by,bz)
 !             call set_matrix_source_MHD2D9_limiter(matrix,source,ro,te,bx,by,bz)
           else 
 !             call set_matrix_source_MHD3D19(matrix,source,ro,te,bx,by,bz)
@@ -113,7 +129,7 @@ contains
        end select
     else
        if(ndim.eq.1) then
-          call set_matrix_source_1D(matrix,source,ro,te)       
+          call set_matrix_source_1D(matrix,source,roc,te)       
        endif
     endif
 !    call test_matrix(matrix,source,te) 
@@ -135,7 +151,7 @@ contains
     end select    
     total_iter=total_iter+count
     !back to conservative
-    pr=(te*ro)/gm
+    pr=(te*roc)/gm
     call pv2cq_mhd(ro,vx,vy,vz,pr,bx,by,bz,U)        
   end subroutine HC
 
@@ -972,7 +988,7 @@ contains
     double precision, allocatable :: b_sts(:),mu_sts(:),mut_sts(:),nu_sts(:),gmt_sts(:)
     double precision :: bb(ix,jx,kx),vv(ix,jx,kx)
     double precision :: ro(ix,jx,kx),vx(ix,jx,kx),vy(ix,jx,kx),vz(ix,jx,kx),pr(ix,jx,kx) &
-         ,bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx),te(ix,jx,kx)
+         ,bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx),te(ix,jx,kx),roc(ix,jx,kx)
     double precision :: jd,subd,cond_func0(ix,jx,kx)
     double precision :: coef_hc(ix,jx,kx,3,3),nbvec(ix,jx,kx,3)
     double precision :: nbx_int(ix,jx,kx,3),nby_int(ix,jx,kx,3),nbz_int(ix,jx,kx,3)
@@ -990,13 +1006,16 @@ contains
        bb = bx**2 + by**2 + bz**2
        vv = vx**2 + vy**2 + vz**2
     end select
+    !! heat capacity with NEI feedback (roc=ro otherwise)
+    call hc_rho_c(U,nvar,ro,roc)
+    if(mhd.eq.1) te=gm*(pr/roc)
 
     !! calculate the coefficients that depend on the magnetic field    
     call cal_coef_hc(coef_hc,nbvec,nbx_int,nby_int,nbz_int,bx,by,bz,bb)
     
     !! timestep    
     tau = 0.5d0*dt    
-    call cal_dt_cnd(dt_cnd,ro,te)
+    call cal_dt_cnd(dt_cnd,roc,te)
     sub = int(0.5d0 * (sqrt(9.d0+16.d0*tau/dt_cnd)-1.d0) +1.d0) !! +1 is necessary
     if(mod(sub,2)==0) sub = sub + 1
     !! avoid unphysical solutions resulting from
@@ -1033,7 +1052,7 @@ contains
     !! Start subcycle (Total energy is conserved)
     sol0 = U(:,:,:,5)
     j = 1
-    cond_func0 = cond_func(sol0,ro,vv,bb,coef_hc,nbvec,nbx_int,nby_int,nbz_int)
+    cond_func0 = cond_func(sol0,ro,roc,vv,bb,coef_hc,nbvec,nbx_int,nby_int,nbz_int)
     sol1 = sol0 + mut_sts(j) * tau * cond_func0    
     call bnd_energy(sol1)
     
@@ -1041,14 +1060,14 @@ contains
     j = 2
     sol2 = mu_sts(j)*sol1 + nu_sts(j)*sol0 &
          + (1.d0-mu_sts(j)-nu_sts(j))*sol0 &
-         + mut_sts(j)*tau*cond_func(sol1,ro,vv,bb,coef_hc,nbvec,nbx_int,nby_int,nbz_int) &
+         + mut_sts(j)*tau*cond_func(sol1,ro,roc,vv,bb,coef_hc,nbvec,nbx_int,nby_int,nbz_int) &
          + gmt_sts(j)*tau*cond_func0
     call bnd_energy(sol2)
 
     do j=3,sub
        sol_new = mu_sts(j)*sol2 + nu_sts(j)*sol1 &
             + (1.d0-mu_sts(j)-nu_sts(j))*sol0 &
-            + mut_sts(j)*tau*cond_func(sol2,ro,vv,bb,coef_hc,nbvec,nbx_int,nby_int,nbz_int) &
+            + mut_sts(j)*tau*cond_func(sol2,ro,roc,vv,bb,coef_hc,nbvec,nbx_int,nby_int,nbz_int) &
             + gmt_sts(j)*tau*cond_func0
        call bnd_energy(sol_new)
 
@@ -1077,7 +1096,7 @@ contains
     double precision, allocatable :: b_sts(:)
     double precision :: bb(ix,jx,kx),vv(ix,jx,kx)
     double precision :: ro(ix,jx,kx),vx(ix,jx,kx),vy(ix,jx,kx),vz(ix,jx,kx),pr(ix,jx,kx) &
-         ,bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx),te(ix,jx,kx)
+         ,bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx),te(ix,jx,kx),roc(ix,jx,kx)
     double precision :: dummy(ix,jx,kx,nvar)    
     double precision :: coef_hc(ix,jx,kx,3,3),nbvec(ix,jx,kx,3)
     double precision :: nbx_int(ix,jx,kx,3),nby_int(ix,jx,kx,3),nbz_int(ix,jx,kx,3)
@@ -1095,11 +1114,14 @@ contains
        bb = bx**2 + by**2 + bz**2
        vv = vx**2 + vy**2 + vz**2
     end select
+    !! heat capacity with NEI feedback (roc=ro otherwise)
+    call hc_rho_c(U,nvar,ro,roc)
+    if(mhd.eq.1) te=gm*(pr/roc)
 
     !! calculate the coefficients that depend on the magnetic field    
     call cal_coef_hc(coef_hc,nbvec,nbx_int,nby_int,nbz_int,bx,by,bz,bb)
 
-    call cal_dt_cnd(dt_cnd,ro,te)
+    call cal_dt_cnd(dt_cnd,roc,te)
     sub = ceiling(dt/dt_cnd)
     !! avoid unphysical solutions resulting from
     !! the large difference in size between dt_cnd and dt_mhd
@@ -1114,7 +1136,7 @@ contains
     sol_new = U(:,:,:,5)
     do j=1,sub
        sol_new = sol_new &
-            + dt_sub * cond_func(sol_new,ro,vv,bb,coef_hc,nbvec,nbx_int,nby_int,nbz_int)
+            + dt_sub * cond_func(sol_new,ro,roc,vv,bb,coef_hc,nbvec,nbx_int,nby_int,nbz_int)
        call bnd_energy(sol_new)
     enddo
 
@@ -1174,9 +1196,10 @@ contains
 
 
   !! Calculate -div F_cond [ Delta dot (kappa_para*Delta_para*T) ]
-  function cond_func(sol,ro,vv,bb,coef_hc,nbvec,nbx_int,nby_int,nbz_int) result(res)
+  !! roc: density setting the heat capacity (hc_rho_c); ro: mass density
+  function cond_func(sol,ro,roc,vv,bb,coef_hc,nbvec,nbx_int,nby_int,nbz_int) result(res)
     double precision, intent(in) :: sol(ix,jx,kx) !! total energy
-    double precision, intent(in) :: ro(ix,jx,kx),vv(ix,jx,kx),bb(ix,jx,kx) &
+    double precision, intent(in) :: ro(ix,jx,kx),roc(ix,jx,kx),vv(ix,jx,kx),bb(ix,jx,kx) &
          ,coef_hc(ix,jx,kx,3,3),nbvec(ix,jx,kx,3)
     double precision, intent(in) :: nbx_int(ix,jx,kx,3),nby_int(ix,jx,kx,3),nbz_int(ix,jx,kx,3)
     double precision :: res(ix,jx,kx)    
@@ -1184,7 +1207,7 @@ contains
     double precision :: flux_hc(ix,jx,kx,3)
     integer :: i,j,k
 
-    te = gm*(gm-1.d0)/ro*(sol-0.5d0*ro*vv-0.5d0*bb)
+    te = gm*(gm-1.d0)/roc*(sol-0.5d0*ro*vv-0.5d0*bb)
     te = max(te,tiny)    
 
     select case(hc_type)
