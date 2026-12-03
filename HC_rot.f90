@@ -150,7 +150,7 @@ contains
     do n=1,n_hc
        residual(is:ie,js:je,ks:ke)=residual(is:ie,js:je,ks:ke) &
             -matrix(is:ie,js:je,ks:ke,n)* &
-            te(is+di(n):ie+di(n),js+dj(n):je+dj(n),ks+dk(n):ke:dk(n))
+            te(is+di(n):ie+di(n),js+dj(n):je+dj(n),ks+dk(n):ke+dk(n))
     enddo
     total_resi=sum(residual(is:ie,js:je,ks:ke)**2)
     total_source=sum(source(is:ie,js:je,ks:ke)**2)
@@ -201,7 +201,7 @@ contains
     do n=1,n_hc
        residual(is:ie,js:je,ks:ke)=residual(is:ie,js:je,ks:ke) &
             -matrix(is:ie,js:je,ks:ke,n)* &
-            te(is+di(n):ie+di(n),js+dj(n):je+dj(n),ks+dk(n):ke:dk(n))
+            te(is+di(n):ie+di(n),js+dj(n):je+dj(n),ks+dk(n):ke+dk(n))
     enddo
 
     total_resi=sum(residual(is:ie,js:je,ks:ke)**2)
@@ -319,7 +319,7 @@ contains
     do n=1,n_hc
        residual(is:ie,js:je,ks:ke)=residual(is:ie,js:je,ks:ke) &
             -matrix(is:ie,js:je,ks:ke,n)* &
-            te(is+di(n):ie+di(n),js+dj(n):je+dj(n),ks+dk(n):ke:dk(n))       
+            te(is+di(n):ie+di(n),js+dj(n):je+dj(n),ks+dk(n):ke+dk(n))       
 !       print *,n,matrix(is:ie,js:js,ks:ke,n)
     enddo
 
@@ -370,7 +370,7 @@ contains
                   mpi_sum,mpi_comm_world,ierr)
 !             call mpiBND(atk,2)
           endif          
-          omega=omegas(2)/omegas(1)
+          omega=g_omegas(2)/g_omegas(1)
           te=te+alpha*pk+omega*tkp
           if(total_prc.ge.2) then
              call mpiBND(te,g_margin)
@@ -431,7 +431,7 @@ contains
              call mpi_allreduce(omegas,g_omegas,2,mpi_double_precision,&
                   mpi_sum,mpi_comm_world,ierr)
           endif
-          omega=omegas(1)/omegas(2)
+          omega=g_omegas(1)/g_omegas(2)
           te=te+alpha*pk+omega*tkp
           if(total_prc.ge.2) then
              call mpiBND(te,2)
