@@ -21,6 +21,7 @@ module io_rot
        dimsFile, dimsMem, start_stop, hdf5_offset, neighbor, ig, ion_pot,colrat,radrat,&
        n_levels,flag_photo_heating,heat_photon,cool_photon
   use mpi_rot,only:end_mpi
+  use NEI_rot,only:nei_diagnostics
   use IOT_rot,only:initialize_IOT,get_next_output
   use Util_rot,only:get_word,get_value_integer
   use HDF5
@@ -282,6 +283,7 @@ contains
   subroutine save_varfiles(n_out)
     integer n_out, i,j
     character(8) :: Nexc_name
+    double precision :: nei_T_out(ix,jx,kx),nei_ne_out(ix,jx,kx)
 
     if(n_out.ne.0) call def_varfiles(1)
 
@@ -292,6 +294,11 @@ contains
           call write_3D_array(trim(file_m(i)), U_m(:,:,:,i))
         end if
       enddo
+      if(flag_nei.ge.1) then  !NEI diagnostics: T [K] and n_e [m^-3] (not read on restart)
+        call nei_diagnostics(U_m,nei_T_out,nei_ne_out)
+        call write_3D_array("T_nei", nei_T_out)
+        call write_3D_array("ne_nei", nei_ne_out)
+      endif
       if(flag_resi.ge.2) then
         if(et_sav.eq.0) call write_3D_array("et", eta)
       endif

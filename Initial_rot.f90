@@ -146,6 +146,8 @@ contains
           call nei_relax
        case('nei_wave')
           call nei_wave
+       case('nei_cond')
+          call nei_cond
        end select
        !NEI tracers start in statistical equilibrium unless the IC set them
        if(flag_nei.ge.1 .and. .not.nei_ic_set) call nei_set_equilibrium(U_m)
