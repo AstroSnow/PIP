@@ -16,7 +16,7 @@ module io_rot
        total_iter,flag_amb,dtout,mpi_siz,nt,nmax,output_type,flag_ps,flag_divb,&
        flag_damp,damp_time,flag_rad,flag_ir_type,arb_heat,visc,esav,emsavtime,&
        ac_sav, xi_sav, ion_sav, rec_sav, col_sav, gr_sav, vs_sav, heat_sav, et_sav, ps_sav,&
-       Nexcite,gm_ion_rad,gm_rec_rad, &
+       Nexcite,gm_ion_rad,gm_rec_rad,n_tracer,i_tr0, &
        file_id, plist_id, hdf5_error, filespace_id, memspace_id,&
        dimsFile, dimsMem, start_stop, hdf5_offset, neighbor, ig, ion_pot,colrat,radrat,&
        n_levels,flag_photo_heating,heat_photon,cool_photon
@@ -287,7 +287,8 @@ contains
 
     if(flag_mhd.eq.1) then
       do i=1,nvar_m
-        if((i.lt.9) .or. (flag_divb.eq.1 .and. ps_sav .eq.0)) then
+        if((i.lt.9) .or. (n_tracer.gt.0 .and. i.ge.i_tr0) .or. &
+             (i.eq.9 .and. flag_divb.eq.1 .and. ps_sav .eq.0)) then
           call write_3D_array(trim(file_m(i)), U_m(:,:,:,i))
         end if
       enddo
@@ -368,6 +369,9 @@ contains
       file_m(1:5)= ['ro_p', 'mx_p', 'my_p', 'mz_p', 'en_p']
       file_m(6:8) = ['bx', 'by', 'bz']
       if(flag_divb.eq.1.or.flag_divb.eq.2) file_m(9)='ps'
+      do i=1,n_tracer
+         write(file_m(i_tr0+i-1),"(a2,i2.2)") 'tr',i
+      enddo
     endif
     if(flag_pip.eq.1.or.flag_mhd.eq.0) then
       allocate(file_h(nvar_h))

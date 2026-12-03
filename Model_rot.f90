@@ -22,7 +22,7 @@ module model_rot
        vd_cri,j_cri,flag_damp,damp_time,flag_rad, T0, n0, L0,flag_IR_type, &
        flag_visc, nu_0, esav, emsavtime, rad_temp, &
 	ac_sav, xi_sav, ion_sav, rec_sav, col_sav, gr_sav, vs_sav, heat_sav, et_sav, ps_sav,&
-	U_m_backup,U_h_backup,n_levels,flag_photo_heating
+	U_m_backup,U_h_backup,n_levels,flag_photo_heating,n_tracer,i_tr0
   use scheme_rot,only:pv2cq_mhd,pv2cq_hd
   use HC_rot,only:initialize_HC
   use Res_rot,only:initialize_resistivity
@@ -240,7 +240,9 @@ subroutine get_parameters
         read(tmp(1:ind_e-1),*)et_sav
      else if(key.eq.'ps_sav') then
         read(tmp(1:ind_e-1),*)ps_sav
-     endif    
+     else if(key.eq.'n_tracer') then
+        read(tmp(1:ind_e-1),*)n_tracer
+     endif
      !Make config is delegated to mod.IO_rot sub.mk_config
 !     if(flag_mpi.eq.0 .or. my_rank.eq.0) then
 !        if(r_count.eq.0) then
@@ -317,6 +319,19 @@ subroutine get_parameters
    case(2)
       nvar_m=nvar_m+1
    end select
+
+   !passive tracers (rho*X) appended after B (and psi)
+   if(n_tracer.gt.0) then
+      if(flag_mhd.ne.1 .or. flag_pip.ne.0) then
+         print*,'n_tracer>0 is only implemented for flag_eqs=MHD'
+         print*,'STOP'
+         stop
+      endif
+      i_tr0=nvar_m+1
+      nvar_m=nvar_m+n_tracer
+   else
+      n_tracer=0
+   endif
 
    !set dimension
    select case(ndim)
@@ -500,6 +515,8 @@ subroutine get_parameters
    
    if(flag_mhd.eq.1) then      
       call pv2cq_mhd(ro_m,vx_m,vy_m,vz_m,p_m,B_x,B_y,B_z,U_m)
+      !tracers default to zero; set U_m(:,:,:,i_tr0+k)=rho*X_k after setcq
+      if(n_tracer.gt.0) U_m(:,:,:,i_tr0:i_tr0+n_tracer-1)=0.d0
       if(flag_pip.eq.1) then
          call pv2cq_hd(ro_h,vx_h,vy_h,vz_h,p_h,U_h)
       endif

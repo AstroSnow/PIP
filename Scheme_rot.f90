@@ -18,7 +18,7 @@ module scheme_rot
        x,y,z,col,n_fraction,flag_ir,gm_rec,gm_ion,gm_rec_rad,gm_ion_rad,t_ir,mpi_pos,my_rank,&
        debug_parameter,ro_lim,pr_lim,tiny,cmax,dsc,b_cr,damp_time,flag_damp,&
        oldke_damp,flag_rad,ion_pot,flag_IR_type,nexcite,colrat,radrat,gm_rec_ref,&
-       n_levels,heat_photon,cool_photon,flag_photo_heating
+       n_levels,heat_photon,cool_photon,flag_photo_heating,n_tracer,i_tr0
   use MPI_rot,only:mpi_double_interface
   use Boundary_rot,only:bnd_divb
   !use PIP_rot,only:hydrogen_excitation_timestep
@@ -496,6 +496,13 @@ contains
                +vz(:,:,:)*U_m(:,:,:,b_z))
        endif
     endif
+
+    !! passive tracers: F = rho*X * v
+    do n=i_tr0,i_tr0+n_tracer-1
+       F_m(:,:,:,n,1) = U_m(:,:,:,n)*vx(:,:,:)
+       if(ndim.ge.2) F_m(:,:,:,n,2) = U_m(:,:,:,n)*vy(:,:,:)
+       if(ndim.ge.3) F_m(:,:,:,n,3) = U_m(:,:,:,n)*vz(:,:,:)
+    enddo
 
     !! divB cleaning (original Dedner's 9-wave method)
     if(flag_divb.eq.1) then

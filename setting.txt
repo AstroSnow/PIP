@@ -41,6 +41,7 @@ Orszag_Tang:flag_ini; flag for initial setting
 1:flag_divb; flag for divB cleaning (0: no cleaning, 1:9-wave, 2:iterative 9-wave)
 0.7 :db_clean; paramter for divb cleaning
 0.1 :b_cr; paramter for divb cleaning
+0:n_tracer; number of passive tracers rho*X (MHD only; stored in U_m after B/psi, output as tr01,tr02,...)
 ===For Resistivity===;
 0:flag_resi; flag for resistive of not (1:uniform, 11: fixed localized, 22: anomalous (J dependent), 32: anomalous (vd dependent))
 0.1:eta_0; resistivity

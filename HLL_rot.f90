@@ -7,7 +7,7 @@ module HLL_rot
   !====================================================================
   use Util_rot,only:minmod_func  
   use globalvar,only:ndim,ix,jx,kx,nvar_h,nvar_m,s_order,gm &
-       ,ro_lim,pr_lim,tiny,flag_divb,cmax
+       ,ro_lim,pr_lim,tiny,flag_divb,cmax,n_tracer,i_tr0
   implicit none
   double precision,parameter::epsi=1.0d-10,acc=1.03d0
   !  use Util_rot,only:hllc_flux,hlld_flux,MinMod_func
@@ -87,6 +87,7 @@ contains
        call u2v_mhd(V_m,U_m)
        call get_Side(V_m,V_L,V_R,direction0,nvar_m)
        call set_HLL_fluxes_mhd(F_m,V_L,V_R,direction0)       
+       if(n_tracer.gt.0) call set_tracer_fluxes(F_m,V_L,V_R,direction0)
     enddo
   end subroutine hll_fluxes_ideal_mhd
 
@@ -117,6 +118,7 @@ contains
        call u2v_mhd(V_m,U_m)
        call get_Side(V_m,V_L,V_R,direction0,nvar_m)
        call set_HLLD_fluxes(F_m,V_L,V_R,direction0) 
+       if(n_tracer.gt.0) call set_tracer_fluxes(F_m,V_L,V_R,direction0)
     enddo    
   end subroutine hlld_fluxes_ideal
 
@@ -292,6 +294,31 @@ contains
   end subroutine set_HLL_fluxes_mhd
   
   
+  !! Passive tracer fluxes: upwinded on the interface mass flux,
+  !! F(rho*X) = F(rho) * X_upwind, with X_L/X_R the reconstructed
+  !! primitive tracer values. Keeps X bounded and consistent with rho.
+  !! Must be called after the mass flux F(:,:,:,1,direction) is set.
+  subroutine set_tracer_fluxes(F,V_L,V_R,direction)
+    integer,intent(in)::direction
+    double precision,intent(inout)::F(ix,jx,kx,nvar_m,3)
+    double precision,intent(in)::V_L(ix,jx,kx,nvar_m)
+    double precision,intent(in)::V_R(ix,jx,kx,nvar_m)
+    integer :: i,j,k,n,ie,je,ke
+    double precision :: fm
+
+    ie=ix ; je=jx ; ke=kx
+    if(direction.eq.1) ie=ix-1
+    if(direction.eq.2) je=jx-1
+    if(direction.eq.3) ke=kx-1
+    do n=i_tr0,i_tr0+n_tracer-1
+       do k=1,ke; do j=1,je; do i=1,ie
+          fm=F(i,j,k,1,direction)
+          F(i,j,k,n,direction) = max(fm,0.d0)*V_L(i,j,k,n) &
+                               + min(fm,0.d0)*V_R(i,j,k,n)
+       enddo;enddo;enddo
+    enddo
+  end subroutine set_tracer_fluxes
+
   subroutine set_HLLC_fluxes(F_H,V_L,V_R,direction1)    
     !    double precision,intent(out)::F_H(ix,jx,kx,nvar_h,3)
     double precision,intent(inout)::F_H(ix,jx,kx,nvar_h,3)    
@@ -539,6 +566,7 @@ contains
     double precision :: ch
     integer :: n
 
+    f_l = 0.d0 ; f_r = 0.d0
     call v2u_1(v_l,u_l,nvar,1)
     call v2u_1(v_r,u_r,nvar,1)
     
@@ -1160,6 +1188,7 @@ contains
     double precision, intent(in) :: U_m(ix,jx,kx,nvar_m)
     double precision, intent(out) :: V_m(ix,jx,kx,nvar_m)
     double precision :: roi(ix,jx,kx)
+    integer :: n
     
     !! ro
     V_m(:,:,:,1) = max(U_m(:,:,:,1),ro_lim)
@@ -1182,6 +1211,11 @@ contains
 
     !! psi
     if(flag_divb.eq.1) V_m(:,:,:,9) = U_m(:,:,:,9)
+
+    !! passive tracers: rho*X -> X
+    do n=i_tr0,i_tr0+n_tracer-1
+       V_m(:,:,:,n) = U_m(:,:,:,n)*roi
+    enddo
     
   end subroutine u2v_mhd
 
@@ -1191,6 +1225,7 @@ contains
     double precision, intent(in) :: v1(nvar)
     double precision, intent(out) :: u1(nvar)
     
+    u1 = 0.d0
     select case(flag0)
     case(0) !! HD
        u1(1) = v1(1)

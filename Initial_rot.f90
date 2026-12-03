@@ -62,6 +62,8 @@ contains
           call KHtube
        case('Orszag_Tang')
           call Orszag_Tang
+       case('tracer_adv')
+          call tracer_adv
        case('FieldLoop')
           call FieldLoop
        case('ambipolar')
