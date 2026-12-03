@@ -18,6 +18,8 @@ program main
   use solver_rot,only:run_solver
   use scheme_rot,only:cfl
   use pip_rot,only:set_IR
+  use globalvar,only:flag_nei
+  use nei_rot,only:nei_update
   implicit none
   double precision::dtnew,dtmod
   dtmod=1.d0
@@ -40,6 +42,8 @@ program main
      U_h_backup=U_h  
      ! Time intergration  -----------------------------------------------
      call run_solver(U_h,U_m)
+     !NEI level populations: operator split, once per step
+     if(flag_nei.ge.1) call nei_update(U_m,dt)
      !Check change in dt
      if((flag_IR.ge.1) .and. (flag_pip.ge.1)) then
        call set_IR(U_h,U_m)       

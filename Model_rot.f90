@@ -22,13 +22,14 @@ module model_rot
        vd_cri,j_cri,flag_damp,damp_time,flag_rad, T0, n0, L0,flag_IR_type, &
        flag_visc, nu_0, esav, emsavtime, rad_temp, &
 	ac_sav, xi_sav, ion_sav, rec_sav, col_sav, gr_sav, vs_sav, heat_sav, et_sav, ps_sav,&
-	U_m_backup,U_h_backup,n_levels,flag_photo_heating,n_tracer,i_tr0
+	U_m_backup,U_h_backup,n_levels,flag_photo_heating,n_tracer,i_tr0,flag_nei
   use scheme_rot,only:pv2cq_mhd,pv2cq_hd
   use HC_rot,only:initialize_HC
   use Res_rot,only:initialize_resistivity
   use Gra_rot,only:initialize_gravity
   use visc_rot,only:initialize_visc
   use PIP_rot,only:initialize_collisional,initialize_IR,initialize_xin
+  use NEI_rot,only:initialize_nei
   use Util_rot,only:get_word
   implicit none
 contains 
@@ -242,6 +243,8 @@ subroutine get_parameters
         read(tmp(1:ind_e-1),*)ps_sav
      else if(key.eq.'n_tracer') then
         read(tmp(1:ind_e-1),*)n_tracer
+     else if(key.eq.'flag_nei') then
+        read(tmp(1:ind_e-1),*)flag_nei
      endif
      !Make config is delegated to mod.IO_rot sub.mk_config
 !     if(flag_mpi.eq.0 .or. my_rank.eq.0) then
@@ -319,6 +322,19 @@ subroutine get_parameters
    case(2)
       nvar_m=nvar_m+1
    end select
+
+   !NEI hydrogen: one tracer per bound level plus the protons
+   if(flag_nei.ge.1) then
+      if(n_levels.lt.1 .or. n_levels.gt.5) then
+         print*,'flag_nei=1 needs 1 <= nlevels <= 5 (bound levels of hydrogen)'
+         print*,'STOP'
+         stop
+      endif
+      if(n_tracer.gt.0 .and. n_tracer.ne.n_levels+1) then
+         print*,'flag_nei=1: n_tracer is set to nlevels+1 =',n_levels+1
+      endif
+      n_tracer=n_levels+1
+   endif
 
    !passive tracers (rho*X) appended after B (and psi)
    if(n_tracer.gt.0) then
@@ -408,6 +424,7 @@ subroutine get_parameters
    call initialize_HC(flag_heat)   
    call initialize_gravity(flag_grav)   
    call initialize_visc(flag_visc)         
+   call initialize_nei
  end subroutine allocate_vars
  
  subroutine set_coordinate(start,end)
