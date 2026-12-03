@@ -43,6 +43,7 @@ Orszag_Tang:flag_ini; flag for initial setting
 0.1 :b_cr; paramter for divb cleaning
 0:n_tracer; number of passive tracers rho*X (MHD only; stored in U_m after B/psi, output as tr01,tr02,...)
 0:flag_nei; non-equilibrium ionisation tracers (0:off, 1:hydrogen nlevels bound levels + protons, MHD only, HLL branch; output nh1..,nhii; rates use flag_rad and T_norm[K], n_norm[m^-3], L_norm[m])
+0:flag_nei_fb; NEI feedback on the plasma (0:passive tracers, 1:EOS p=(1+x_p)n_H k T and ionisation/excitation energy exchanged with thermal energy)
 ===For Resistivity===;
 0:flag_resi; flag for resistive of not (1:uniform, 11: fixed localized, 22: anomalous (J dependent), 32: anomalous (vd dependent))
 0.1:eta_0; resistivity

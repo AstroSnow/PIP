@@ -1,7 +1,7 @@
 module NEI_rot
 !====================================================================
-! Non-equilibrium ionisation (NEI) of hydrogen as passive tracers in
-! single-fluid MHD (flag_eqs=MHD, flag_nei=1).
+! Non-equilibrium ionisation (NEI) of hydrogen in single-fluid MHD
+! (flag_eqs=MHD, flag_nei=1).
 !
 ! Tracers k=1..n_levels are the bound levels of hydrogen and
 ! k=n_levels+1 the protons, stored as rho*X_k in U_m(:,:,:,i_tr0+k-1)
@@ -9,45 +9,81 @@ module NEI_rot
 ! solver (HLL_rot set_tracer_fluxes) and updated here once per time
 ! step, operator split, by a backward-Euler solve of the level rate
 ! equations in each cell:
-!     (I - dt*M) X_new = X_old,  M_ab = R_ba - delta_ab sum_c R_ac
+!     (I - h*M) X_new = X_old,  M_ab = R_ba - delta_ab sum_c R_ac
 ! with R_ab the rate a->b per particle. Collisional rates: Johnson
 ! (1972) (PIP_rot get_col_ion_coeff); radiative rates with flag_rad>=2
-! (PIP_rot get_radrat_fixed). Backward Euler is stable for any dt,
+! (PIP_rot get_radrat_fixed). Backward Euler is stable for any h,
 ! keeps X>=0 and conserves sum X.
 !
-! The tracers are passive: the MHD equation of state still assumes
-! fully ionised hydrogen, and there is no energy exchange.
+! flag_nei_fb=0: passive tracers (T from the fully ionised EOS, no
+!                energy exchange).
+! flag_nei_fb=1: feedback on the plasma
+!   - equation of state: p = (1+X_p) n_H k T, so T = T0*Te*2/(1+X_p);
+!   - energy: the potential energy E_pot = n_H sum_k X_k eps_k
+!     (eps_k = 13.6 eV - E_ion,k for bound levels, 13.6 eV for
+!     protons) is exchanged with the thermal energy (U_m(:,:,:,5)), so
+!     thermal + potential energy is conserved. E_pot is carried by the
+!     advected tracers.
+!   The reaction step is fully implicit in X, T and n_e (damped
+!   fixed-point iteration); if it does not converge, or the thermal
+!   energy would become negative, the step is split into substeps.
 !
 ! Units (T_norm, n_norm, L_norm in setting.txt):
-!   T   = T0 * Te,  Te = 0.5*gm*p/rho (get_Te_MHD)          [K]
+!   Te  = 0.5*gm*p/rho (get_Te_MHD), T = T0*Te (passive) or
+!         T = T0*Te*2/(1+X_p) (feedback)                    [K]
 !   n_H = rho * n0                                         [m^-3]
-!   n_e = X_p * n_H   (proton tracer, self-consistent NEI)
-!   V0  = sqrt(gm k_B T0 / m_p) (so that T=T0 <=> Te=1),  t0 = L0/V0  [s]
+!   n_e = X_p * n_H
+!   V0  = sqrt(gm k_B T0 / m_p), t0 = L0/V0                 [m/s], [s]
+!   energy density unit n0*m_p*V0^2 = n0*gm*k_B*T0
+!
+! TODO / future work:
+!   - radiative rates (flag_rad>=2): currently the existing optically
+!     thin, fixed-T_rad rates (get_radrat_fixed); to be revisited (Lyman
+!     continuum optical thickness, photo-heating/cooling energy terms are
+!     not in the feedback yet).
+!   - other modules (heat conduction, radiative losses) still use the
+!     fully ionised temperature 0.5*gm*p/rho.
+!   - first order in time (Lie splitting, backward Euler).
 !====================================================================
   use globalvar,only:ix,jx,kx,nvar_m,gm,T0,n0,L0,n_levels,n_tracer,i_tr0,&
-       flag_nei,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank
-  use scheme_rot,only:get_Te_MHD
+       flag_nei,flag_nei_fb,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
+       pr_lim
   use PIP_rot,only:get_col_ion_coeff,get_radrat_fixed,expintread
   implicit none
   private
   public :: initialize_nei,nei_update,nei_set_equilibrium,nei_set_equilibrium_T,&
-       nei_t0,nei_v0,nei_T_floor
+       nei_t0,nei_v0,nei_T_floor,nei_eps_code
 
   double precision,parameter :: kboltz=1.380649d-23, m_proton=1.67262192d-27
+  double precision,parameter :: eV=1.602176634d-19
   !! Rates are evaluated at T >= nei_T_floor: the collisional tables
   !! (expintcalc/colexp.dat) stop at E/kT=108 (1460 K for the ground state)
   !! and the detailed-balance factor exp(E/kT) overflows at a few hundred K.
   double precision,parameter :: nei_T_floor=1500.d0
+  !! fixed-point iteration of the implicit feedback step
+  integer,parameter :: fb_itmax=40, fb_undamped=6, fb_maxsub=4096
+  double precision,parameter :: fb_tol=1.d-9
   double precision,save :: nei_t0=0.d0, nei_v0=0.d0
+  !! potential energy of each level relative to the ground state, in code
+  !! units per unit rho: E_pot(code) = rho * sum_k X_k nei_eps_code(k)
+  double precision,allocatable,save :: nei_eps_code(:)
 
 contains
 
   subroutine initialize_nei
-    integer :: nl
+    integer :: nl,k
+    double precision :: Eion(5)
     if(flag_nei.le.0) return
     nl=n_levels+1
     nei_v0=sqrt(gm*kboltz*T0/m_proton)
     nei_t0=L0/nei_v0
+    !! same level energies as get_col_ion_coeff / IRgetionpot
+    Eion=[13.6d0,3.4d0,1.51d0,0.85d0,0.54d0]
+    allocate(nei_eps_code(nl))
+    do k=1,n_levels
+       nei_eps_code(k)=(Eion(1)-Eion(k))*eV/(gm*kboltz*T0)
+    enddo
+    nei_eps_code(nl)=Eion(1)*eV/(gm*kboltz*T0)
     if(.not.allocated(colrat)) allocate(colrat(ix,jx,kx,nl,nl))
     if(.not.allocated(Nexcite)) allocate(Nexcite(ix,jx,kx,nl))
     if(flag_rad.ge.2 .and. .not.allocated(radrat)) allocate(radrat(ix,jx,kx,nl,nl))
@@ -58,18 +94,33 @@ contains
        print*,'NEI hydrogen: levels (bound + continuum) =',nl,' tracers from index',i_tr0
        print*,'NEI units: T0[K]=',T0,' n0[m^-3]=',n0,' L0[m]=',L0
        print*,'NEI units: V0[m/s]=',nei_v0,' t0[s]=',nei_t0
+       if(flag_nei_fb.ge.1) then
+          print*,'NEI: feedback on (EOS with X_p, ionisation/excitation energy)'
+       else
+          print*,'NEI: passive tracers (no feedback)'
+       endif
        if(flag_rad.ge.2) print*,'NEI: radiative rates on, T_rad=',rad_temp
     endif
   end subroutine initialize_nei
 
-  !! Physical temperature [K] (floored) and hydrogen density [m^-3]
-  subroutine nei_phys(U,Tphys,nH)
-    double precision,intent(inout)::U(ix,jx,kx,nvar_m)
-    double precision,intent(out)::Tphys(ix,jx,kx),nH(ix,jx,kx)
-    call get_Te_MHD(U,Tphys)
-    Tphys=max(Tphys*T0,nei_T_floor)
-    nH=U(:,:,:,1)*n0
-  end subroutine nei_phys
+  !! Thermal energy density (code units)
+  subroutine nei_eth(U,eth)
+    double precision,intent(in)::U(ix,jx,kx,nvar_m)
+    double precision,intent(out)::eth(ix,jx,kx)
+    eth=U(:,:,:,5)-0.5d0*(U(:,:,:,2)**2+U(:,:,:,3)**2+U(:,:,:,4)**2)/U(:,:,:,1) &
+         -0.5d0*(U(:,:,:,6)**2+U(:,:,:,7)**2+U(:,:,:,8)**2)
+  end subroutine nei_eth
+
+  !! Physical temperature [K] (floored) from the thermal energy density and the
+  !! proton fraction (EOS p = (1+x_p) n_H k T with feedback, x_p=1 otherwise)
+  subroutine nei_temperature(rho,eth,xp,Tphys)
+    double precision,intent(in)::rho(ix,jx,kx),eth(ix,jx,kx),xp(ix,jx,kx)
+    double precision,intent(out)::Tphys(ix,jx,kx)
+    !! Te = 0.5*gm*p/rho with p=(gm-1)*eth
+    Tphys=T0*0.5d0*gm*(gm-1.d0)*eth/rho
+    if(flag_nei_fb.ge.1) Tphys=Tphys*2.d0/(1.d0+xp)
+    Tphys=max(Tphys,nei_T_floor)
+  end subroutine nei_temperature
 
   !! Rates R(a,b) [s^-1] for all cells into colrat (+radrat)
   subroutine nei_rates(Tphys,ne)
@@ -108,6 +159,17 @@ contains
     enddo
   end subroutine nei_put_X
 
+  !! Potential energy per unit rho (code units): sum_k X_k eps_k
+  subroutine nei_epot(X,ep)
+    double precision,intent(in)::X(ix,jx,kx,n_levels+1)
+    double precision,intent(out)::ep(ix,jx,kx)
+    integer::n
+    ep=0.d0
+    do n=1,n_levels+1
+       ep=ep+X(:,:,:,n)*nei_eps_code(n)
+    enddo
+  end subroutine nei_epot
+
   !! Rate matrix of one cell in code units (rates times t0)
   subroutine cell_rates(i,j,k,R)
     integer,intent(in)::i,j,k
@@ -121,60 +183,151 @@ contains
     R=R*nei_t0
   end subroutine cell_rates
 
-  !! One operator-split step of the level populations (call once per step)
-  subroutine nei_update(U,dt)
-    double precision,intent(inout)::U(ix,jx,kx,nvar_m)
-    double precision,intent(in)::dt
-    double precision::Tphys(ix,jx,kx),nH(ix,jx,kx),X(ix,jx,kx,n_levels+1)
+  !! Backward-Euler step of all cells with the rates in colrat: X0 -> X
+  subroutine be_step(h,X0,X)
+    double precision,intent(in)::h,X0(ix,jx,kx,n_levels+1)
+    double precision,intent(out)::X(ix,jx,kx,n_levels+1)
     double precision::R(n_levels+1,n_levels+1),Amat(n_levels+1,n_levels+1),b(n_levels+1)
     integer::i,j,k,a,nl
-    if(flag_nei.le.0) return
     nl=n_levels+1
-    call nei_phys(U,Tphys,nH)
-    call nei_get_X(U,X)
-    Nexcite=X
-    call nei_rates(Tphys,X(:,:,:,nl)*nH)
     do k=1,kx; do j=1,jx; do i=1,ix
        call cell_rates(i,j,k,R)
        do a=1,nl
-          Amat(a,:)=-dt*R(:,a)
-          Amat(a,a)=1.d0+dt*sum(R(a,:))
+          Amat(a,:)=-h*R(:,a)
+          Amat(a,a)=1.d0+h*sum(R(a,:))
        enddo
-       b=X(i,j,k,:)
+       b=X0(i,j,k,:)
        call gauss_solve(nl,Amat,b)
        b=max(b,0.d0)
        X(i,j,k,:)=b/sum(b)
     enddo; enddo; enddo
-    call nei_put_X(U,X)
+  end subroutine be_step
+
+  !! One operator-split step of the level populations (call once per step)
+  subroutine nei_update(U,dt)
+    double precision,intent(inout)::U(ix,jx,kx,nvar_m)
+    double precision,intent(in)::dt
+    double precision::Tphys(ix,jx,kx),eth(ix,jx,kx),X(ix,jx,kx,n_levels+1),X0(ix,jx,kx,n_levels+1)
+    double precision::Utmp(ix,jx,kx,nvar_m)
+    integer::nl,nsub,isub
+    logical::ok
+    if(flag_nei.le.0) return
+    nl=n_levels+1
+    call nei_get_X(U,X0)
+    if(flag_nei_fb.le.0) then
+       !! passive: rates at the start-of-step T and n_e
+       call nei_eth(U,eth)
+       call nei_temperature(U(:,:,:,1),eth,X0(:,:,:,nl),Tphys)
+       Nexcite=X0
+       call nei_rates(Tphys,X0(:,:,:,nl)*U(:,:,:,1)*n0)
+       call be_step(dt,X0,X)
+       call nei_put_X(U,X)
+       return
+    endif
+    !! feedback: implicit in X, T, n_e; substeps if needed
+    nsub=1
+    do
+       Utmp=U
+       ok=.true.
+       do isub=1,nsub
+          call nei_step_fb(Utmp,dt/dble(nsub),ok)
+          if(.not.ok) exit
+       enddo
+       if(ok) exit
+       nsub=2*nsub
+       if(nsub.gt.fb_maxsub) then
+          print*,'NEI feedback step failed with',fb_maxsub,' substeps on rank',my_rank
+          stop
+       endif
+    enddo
+    U=Utmp
   end subroutine nei_update
 
-  !! Statistical equilibrium at the local temperature and density
+  !! Implicit reaction step with feedback over h:
+  !!   X = X0 + h M(T,n_e) X,  eth = eth0 - rho (epot(X) - epot(X0)),
+  !!   T = T(eth, x_p), n_e = x_p n_H, all at the end of the step.
+  subroutine nei_step_fb(U,h,ok)
+    double precision,intent(inout)::U(ix,jx,kx,nvar_m)
+    double precision,intent(in)::h
+    logical,intent(out)::ok
+    double precision::X0(ix,jx,kx,n_levels+1),Xit(ix,jx,kx,n_levels+1),Xnew(ix,jx,kx,n_levels+1)
+    double precision::eth0(ix,jx,kx),eth(ix,jx,kx),ep0(ix,jx,kx),ep(ix,jx,kx)
+    double precision::Tphys(ix,jx,kx),rho(ix,jx,kx),change,w
+    integer::it,nl
+    nl=n_levels+1
+    rho=U(:,:,:,1)
+    call nei_get_X(U,X0)
+    call nei_eth(U,eth0)
+    call nei_epot(X0,ep0)
+    Xit=X0
+    ok=.false.
+    do it=1,fb_itmax
+       call nei_epot(Xit,ep)
+       eth=eth0-rho*(ep-ep0)
+       if(minval(eth).le.pr_lim/(gm-1.d0)) return
+       call nei_temperature(rho,eth,Xit(:,:,:,nl),Tphys)
+       Nexcite=Xit
+       call nei_rates(Tphys,Xit(:,:,:,nl)*rho*n0)
+       call be_step(h,X0,Xnew)
+       change=maxval(abs(Xnew-Xit)/max(Xnew,1.d-6))
+       w=1.d0
+       if(it.gt.fb_undamped) w=0.5d0
+       Xit=(1.d0-w)*Xit+w*Xnew
+       if(change.lt.fb_tol) then
+          ok=.true.
+          exit
+       endif
+    enddo
+    if(.not.ok) return
+    call nei_epot(Xit,ep)
+    eth=eth0-rho*(ep-ep0)
+    if(minval(eth).le.pr_lim/(gm-1.d0)) then
+       ok=.false.
+       return
+    endif
+    U(:,:,:,5)=U(:,:,:,5)-rho*(ep-ep0)
+    call nei_put_X(U,Xit)
+  end subroutine nei_step_fb
+
+  !! Statistical equilibrium at the local thermal state. With feedback the
+  !! temperature from the (fixed) thermal energy depends on x_p and is iterated
+  !! with it; the thermal energy itself is not changed.
   subroutine nei_set_equilibrium(U)
     double precision,intent(inout)::U(ix,jx,kx,nvar_m)
-    double precision::Tphys(ix,jx,kx),nH(ix,jx,kx)
+    double precision::eth(ix,jx,kx)
     if(flag_nei.le.0) return
-    call nei_phys(U,Tphys,nH)
-    call nei_set_equilibrium_T(U,Tphys)
+    call nei_eth(U,eth)
+    call nei_equilibrium_core(U,eth=eth)
   end subroutine nei_set_equilibrium
 
-  !! Statistical equilibrium at a given temperature Tphys [K] (e.g. to start
-  !! a relaxation test out of equilibrium). n_e = X_p n_H is iterated to
-  !! self-consistency with a geometric-mean update of X_p.
+  !! Statistical equilibrium at a given temperature Tphys [K]
   subroutine nei_set_equilibrium_T(U,Tphys_in)
     double precision,intent(inout)::U(ix,jx,kx,nvar_m)
     double precision,intent(in)::Tphys_in(ix,jx,kx)
+    if(flag_nei.le.0) return
+    call nei_equilibrium_core(U,Tfix=Tphys_in)
+  end subroutine nei_set_equilibrium_T
+
+  !! n_e = x_p n_H (and T(x_p) with feedback, given eth) iterated to
+  !! self-consistency with a geometric-mean update of x_p.
+  subroutine nei_equilibrium_core(U,Tfix,eth)
+    double precision,intent(inout)::U(ix,jx,kx,nvar_m)
+    double precision,intent(in),optional::Tfix(ix,jx,kx),eth(ix,jx,kx)
     double precision::Tphys(ix,jx,kx),nH(ix,jx,kx),xp(ix,jx,kx),xp_new(ix,jx,kx)
     double precision::X(ix,jx,kx,n_levels+1)
     double precision::R(n_levels+1,n_levels+1),Amat(n_levels+1,n_levels+1),b(n_levels+1)
     double precision::change
     integer::i,j,k,a,nl,it
     integer,parameter::itmax=500
-    if(flag_nei.le.0) return
     nl=n_levels+1
-    Tphys=max(Tphys_in,nei_T_floor)
     nH=U(:,:,:,1)*n0
     xp=0.5d0
     do it=1,itmax
+       if(present(Tfix)) then
+          Tphys=max(Tfix,nei_T_floor)
+       else
+          call nei_temperature(U(:,:,:,1),eth,xp,Tphys)
+       endif
        call nei_rates(Tphys,xp*nH)
        do k=1,kx; do j=1,jx; do i=1,ix
           call cell_rates(i,j,k,R)
@@ -198,7 +351,7 @@ contains
          print*,'NEI equilibrium: not converged, max |dln x_p| =',change
     Nexcite=X
     call nei_put_X(U,X)
-  end subroutine nei_set_equilibrium_T
+  end subroutine nei_equilibrium_core
 
   !! Solve Amat x = b (small dense system) by Gaussian elimination with
   !! partial pivoting; the solution is returned in b

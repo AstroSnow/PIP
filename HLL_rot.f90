@@ -7,7 +7,7 @@ module HLL_rot
   !====================================================================
   use Util_rot,only:minmod_func  
   use globalvar,only:ndim,ix,jx,kx,nvar_h,nvar_m,s_order,gm &
-       ,ro_lim,pr_lim,tiny,flag_divb,cmax,n_tracer,i_tr0
+       ,ro_lim,pr_lim,tiny,flag_divb,cmax,n_tracer,i_tr0,flag_nei
   implicit none
   double precision,parameter::epsi=1.0d-10,acc=1.03d0
   !  use Util_rot,only:hllc_flux,hlld_flux,MinMod_func
@@ -298,13 +298,18 @@ contains
   !! F(rho*X) = F(rho) * X_upwind, with X_L/X_R the reconstructed
   !! primitive tracer values. Keeps X bounded and consistent with rho.
   !! Must be called after the mass flux F(:,:,:,1,direction) is set.
+  !! NEI tracers (fractions that sum to 1) use consistent multi-fluid
+  !! advection (Plewa & Mueller 1999): the upwind fractions are normalised
+  !! at each face so that sum_k F(rho X_k) = F(rho) and sum_k rho X_k = rho
+  !! hold to round-off (limited reconstruction of each X_k does not keep
+  !! the sum).
   subroutine set_tracer_fluxes(F,V_L,V_R,direction)
     integer,intent(in)::direction
     double precision,intent(inout)::F(ix,jx,kx,nvar_m,3)
     double precision,intent(in)::V_L(ix,jx,kx,nvar_m)
     double precision,intent(in)::V_R(ix,jx,kx,nvar_m)
-    integer :: i,j,k,n,ie,je,ke
-    double precision :: fm
+    integer :: i,j,k,n,ie,je,ke,n1,n2
+    double precision :: fm,xs
 
     ie=ix ; je=jx ; ke=kx
     if(direction.eq.1) ie=ix-1
@@ -317,6 +322,18 @@ contains
                                + min(fm,0.d0)*V_R(i,j,k,n)
        enddo;enddo;enddo
     enddo
+    if(flag_nei.ge.1) then
+       n1=i_tr0 ; n2=i_tr0+n_tracer-1
+       do k=1,ke; do j=1,je; do i=1,ie
+          fm=F(i,j,k,1,direction)
+          if(fm.ge.0.d0) then
+             xs=sum(V_L(i,j,k,n1:n2))
+          else
+             xs=sum(V_R(i,j,k,n1:n2))
+          endif
+          if(xs.gt.0.d0) F(i,j,k,n1:n2,direction)=F(i,j,k,n1:n2,direction)/xs
+       enddo;enddo;enddo
+    endif
   end subroutine set_tracer_fluxes
 
   subroutine set_HLLC_fluxes(F_H,V_L,V_R,direction1)    
