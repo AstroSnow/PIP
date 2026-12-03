@@ -54,13 +54,13 @@ module NEI_rot
 !     (T from p = (1+x_p) n_H k T). Conductivity is still Spitzer.
 !====================================================================
   use globalvar,only:ix,jx,kx,nvar_m,gm,T0,n0,L0,n_levels,n_tracer,i_tr0,&
-       flag_nei,flag_nei_fb,nei_order,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
+       flag_nei,flag_nei_fb,nei_order,nei_tab,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
        pr_lim
   use PIP_rot,only:get_col_ion_coeff,get_radrat_fixed,expintread
   implicit none
   private
   public :: initialize_nei,nei_update,nei_set_equilibrium,nei_set_equilibrium_T,&
-       nei_diagnostics,nei_t0,nei_v0,nei_T_floor,nei_eps_code
+       nei_diagnostics,nei_rates,nei_t0,nei_v0,nei_T_floor,nei_eps_code
 
   double precision,parameter :: kboltz=1.380649d-23, m_proton=1.67262192d-27
   double precision,parameter :: eV=1.602176634d-19
@@ -75,6 +75,16 @@ module NEI_rot
   !! potential energy of each level relative to the ground state, in code
   !! units per unit rho: E_pot(code) = rho * sum_k X_k nei_eps_code(k)
   double precision,allocatable,save :: nei_eps_code(:)
+  !! Table of the collisional rates (nei_tab=1): R_ab = n_e*tab_A(a,b,T)
+  !! for excitation, de-excitation and ionisation, and n_e^2*tab_A(a,b,T)
+  !! for (three-body) recombination a=continuum; interpolated linearly on a
+  !! uniform ln T grid from nei_T_floor to tab_Tmax (relative interpolation
+  !! error ~ (E/kT dlnT)^2/8: 1e-4 at 1500 K, 7e-6 at 6000 K, below the
+  !! numerical noise of the direct evaluation of the ionisation rates).
+  integer,parameter :: tab_n=40000
+  double precision,parameter :: tab_Tmax=1.d8
+  double precision,allocatable,save :: tab_A(:,:,:)
+  double precision,save :: tab_lnT0, tab_dlnT
 
 contains
 
@@ -98,8 +108,14 @@ contains
     colrat=0.d0 ; Nexcite=0.d0
     if(flag_rad.ge.2) radrat=0.d0
     call expintread
+    if(nei_tab.ge.1) call nei_build_table
     if(flag_mpi.eq.0 .or. my_rank.eq.0) then
        print*,'NEI hydrogen: levels (bound + continuum) =',nl,' tracers from index',i_tr0
+       if(nei_tab.ge.1) then
+          print*,'NEI: tabulated collisional rates,',tab_n,' points,',nei_T_floor,' -',tab_Tmax,' K'
+       else
+          print*,'NEI: collisional rates evaluated directly'
+       endif
        print*,'NEI units: T0[K]=',T0,' n0[m^-3]=',n0,' L0[m]=',L0
        print*,'NEI units: V0[m/s]=',nei_v0,' t0[s]=',nei_t0
        if(flag_nei_fb.ge.1) then
@@ -149,12 +165,81 @@ contains
   end subroutine nei_diagnostics
 
   !! Rates R(a,b) [s^-1] for all cells into colrat (+radrat)
-  subroutine nei_rates(Tphys,ne)
+  !! act (optional): only these cells are needed (used by the table path;
+  !! the direct evaluation always does the whole grid)
+  subroutine nei_rates(Tphys,ne,act)
     double precision,intent(in)::Tphys(ix,jx,kx),ne(ix,jx,kx)
+    logical,intent(in),optional::act(ix,jx,kx)
     double precision::g1(ix,jx,kx),g2(ix,jx,kx)
-    call get_col_ion_coeff(Tphys,ne,g1,g2)
+    if(nei_tab.ge.1) then
+       call nei_rates_table(Tphys,ne,act)
+    else
+       call get_col_ion_coeff(Tphys,ne,g1,g2)
+    endif
     if(flag_rad.ge.2) call get_radrat_fixed(rad_temp,Tphys,Tphys,ne,g1,g2)
   end subroutine nei_rates
+
+  !! Tabulate ln of the collisional rate coefficients (get_col_ion_coeff with
+  !! n_e=1: rates per n_e, recombination per n_e^2) on a uniform ln T grid
+  subroutine nei_build_table
+    double precision::Tarr(ix,jx,kx),ones(ix,jx,kx),g1(ix,jx,kx),g2(ix,jx,kx)
+    double precision::lnT(tab_n)
+    integer::nl,ncell,n0c,m,i,j,k,c,a,b
+    nl=n_levels+1
+    allocate(tab_A(nl,nl,tab_n))
+    tab_lnT0=log(nei_T_floor)
+    tab_dlnT=(log(tab_Tmax)-tab_lnT0)/dble(tab_n-1)
+    do m=1,tab_n
+       lnT(m)=tab_lnT0+dble(m-1)*tab_dlnT
+    enddo
+    ones=1.d0
+    ncell=ix*jx*kx
+    do n0c=1,tab_n,ncell
+       !! fill the grid-shaped temperature array with the next ncell table points
+       c=0
+       do k=1,kx; do j=1,jx; do i=1,ix
+          Tarr(i,j,k)=exp(lnT(min(n0c+c,tab_n)))
+          c=c+1
+       enddo; enddo; enddo
+       call get_col_ion_coeff(Tarr,ones,g1,g2)
+       c=0
+       do k=1,kx; do j=1,jx; do i=1,ix
+          m=n0c+c
+          if(m.le.tab_n) then
+             do a=1,nl; do b=1,nl
+                tab_A(a,b,m)=0.d0
+                if(a.ne.b) tab_A(a,b,m)=max(colrat(i,j,k,a,b),0.d0)
+             enddo; enddo
+          endif
+          c=c+1
+       enddo; enddo; enddo
+    enddo
+    colrat=0.d0
+  end subroutine nei_build_table
+
+  !! Collisional rates into colrat from the table
+  subroutine nei_rates_table(Tphys,ne,act)
+    double precision,intent(in)::Tphys(ix,jx,kx),ne(ix,jx,kx)
+    logical,intent(in),optional::act(ix,jx,kx)
+    double precision::u,w,fac
+    integer::i,j,k,a,b,m,nl
+    nl=n_levels+1
+    do k=1,kx; do j=1,jx; do i=1,ix
+       if(present(act)) then
+          if(.not.act(i,j,k)) cycle
+       endif
+       u=(log(min(max(Tphys(i,j,k),nei_T_floor),tab_Tmax))-tab_lnT0)/tab_dlnT
+       m=min(max(int(u)+1,1),tab_n-1)
+       w=u-dble(m-1)
+       do a=1,nl
+          fac=ne(i,j,k)
+          if(a.eq.nl) fac=ne(i,j,k)*ne(i,j,k)
+          do b=1,nl
+             colrat(i,j,k,a,b)=fac*((1.d0-w)*tab_A(a,b,m)+w*tab_A(a,b,m+1))
+          enddo
+       enddo
+    enddo; enddo; enddo
+  end subroutine nei_rates_table
 
   !! Fractions X from the conserved tracers: clipped at 0, sum normalised to 1
   subroutine nei_get_X(U,X)
@@ -211,13 +296,18 @@ contains
 
   !! Linear stage in all cells with the rates in colrat: (I - hc*M) X = rhs,
   !! then X clipped at 0 and normalised (sum rhs = 1 and M conserves the sum)
-  subroutine lin_stage(hc,rhs,X)
+  !! act (optional): only these cells are solved (the others keep X)
+  subroutine lin_stage(hc,rhs,X,act)
     double precision,intent(in)::hc,rhs(ix,jx,kx,n_levels+1)
-    double precision,intent(out)::X(ix,jx,kx,n_levels+1)
+    double precision,intent(inout)::X(ix,jx,kx,n_levels+1)
+    logical,intent(in),optional::act(ix,jx,kx)
     double precision::R(n_levels+1,n_levels+1),Amat(n_levels+1,n_levels+1),b(n_levels+1)
     integer::i,j,k,a,nl
     nl=n_levels+1
     do k=1,kx; do j=1,jx; do i=1,ix
+       if(present(act)) then
+          if(.not.act(i,j,k)) cycle
+       endif
        call cell_rates(i,j,k,R)
        do a=1,nl
           Amat(a,:)=-hc*R(:,a)
@@ -247,10 +337,11 @@ contains
   !! Rates (colrat) for the state X: n_e = x_p n_H and T from the thermal energy
   !! eth = eth0 - rho*(epot(X)-epot0) with feedback, eth = eth0 otherwise.
   !! ok=.false. if the thermal energy would not stay positive.
-  subroutine state_rates(X,rho,eth0,ep0,ok)
+  subroutine state_rates(X,rho,eth0,ep0,ok,act)
     double precision,intent(in)::X(ix,jx,kx,n_levels+1),rho(ix,jx,kx)
     double precision,intent(in)::eth0(ix,jx,kx),ep0(ix,jx,kx)
     logical,intent(out)::ok
+    logical,intent(in),optional::act(ix,jx,kx)
     double precision::eth(ix,jx,kx),ep(ix,jx,kx),Tphys(ix,jx,kx)
     integer::nl
     nl=n_levels+1
@@ -265,35 +356,53 @@ contains
        endif
     endif
     call nei_temperature(rho,eth,X(:,:,:,nl),Tphys)
-    Nexcite=X
-    call nei_rates(Tphys,X(:,:,:,nl)*rho*n0)
+    if(nei_tab.le.0) Nexcite=X   !(only used by the direct rate evaluation)
+    call nei_rates(Tphys,X(:,:,:,nl)*rho*n0,act)
   end subroutine state_rates
 
   !! Implicit stage X = rhs + hc*M(T(X),n_e(X)) X, solved by (damped)
   !! fixed-point iteration on the rates starting from Xguess.
   !! single=.true.: one pass with the rates at Xguess (linearly implicit).
-  subroutine implicit_stage(hc,rhs,Xguess,rho,eth0,ep0,single,X,ok)
+  !! rates_ready (optional): colrat already holds the rates at Xguess.
+  subroutine implicit_stage(hc,rhs,Xguess,rho,eth0,ep0,single,X,ok,rates_ready)
     double precision,intent(in)::hc,rhs(ix,jx,kx,n_levels+1),Xguess(ix,jx,kx,n_levels+1)
     double precision,intent(in)::rho(ix,jx,kx),eth0(ix,jx,kx),ep0(ix,jx,kx)
     logical,intent(in)::single
+    logical,intent(in),optional::rates_ready
     double precision,intent(out)::X(ix,jx,kx,n_levels+1)
     logical,intent(out)::ok
-    double precision::Xnew(ix,jx,kx,n_levels+1),change,w
-    integer::it
+    double precision::Xnew(ix,jx,kx,n_levels+1),change(ix,jx,kx),w
+    logical::act(ix,jx,kx)
+    integer::it,n
+    !! Converged cells drop out of the iteration (act=.false.); with the
+    !! direct rate evaluation the rates are still computed on the whole grid.
     X=Xguess
+    Xnew=Xguess
+    act=.true.
     do it=1,fb_itmax
-       call state_rates(X,rho,eth0,ep0,ok)
+       ok=.true.
+       if(it.gt.1 .or. .not.present(rates_ready)) then
+          call state_rates(X,rho,eth0,ep0,ok,act)
+       else if(.not.rates_ready) then
+          call state_rates(X,rho,eth0,ep0,ok,act)
+       endif
        if(.not.ok) return
-       call lin_stage(hc,rhs,Xnew)
+       call lin_stage(hc,rhs,Xnew,act)
        if(single) then
           X=Xnew
           return
        endif
-       change=maxval(abs(Xnew-X)/max(Xnew,1.d-6))
+       change=0.d0
+       do n=1,n_levels+1
+          where(act) change=max(change,abs(Xnew(:,:,:,n)-X(:,:,:,n))/max(Xnew(:,:,:,n),1.d-6))
+       enddo
        w=1.d0
        if(it.gt.fb_undamped) w=0.5d0
-       X=(1.d0-w)*X+w*Xnew
-       if(change.lt.fb_tol) return
+       do n=1,n_levels+1
+          where(act) X(:,:,:,n)=(1.d0-w)*X(:,:,:,n)+w*Xnew(:,:,:,n)
+       enddo
+       act=act .and. (change.ge.fb_tol)
+       if(.not.any(act)) return
     enddo
     ok=.false.
   end subroutine implicit_stage
@@ -356,7 +465,7 @@ contains
        if(.not.ok) return
        call rate_apply(X0,F0)
        rhs=X0+0.5d0*g*h*F0
-       call implicit_stage(0.5d0*g*h,rhs,X0,rho,eth0,ep0,.false.,Xs,ok)
+       call implicit_stage(0.5d0*g*h,rhs,X0,rho,eth0,ep0,.false.,Xs,ok,rates_ready=.true.)
        if(.not.ok) return
        rhs=(Xs-(1.d0-g)**2*X0)/(g*(2.d0-g))
        call implicit_stage(h*(1.d0-g)/(2.d0-g),rhs,Xs,rho,eth0,ep0,.false.,X1,ok)
