@@ -12,9 +12,10 @@ subroutine nei_wave
 !====================================================================
   use parameters,only:pi
   use globalvar,only:ix,jx,kx,U_m,flag_bnd,dtout,tend,T0,x,&
-       flag_mhd,flag_pip,flag_nei,debug_parameter,gm,nei_ic_set,nei_he,he_abund
+       flag_mhd,flag_pip,flag_nei,debug_parameter,gm,nei_ic_set
+  use NEI_elements, only:n_el
   use model_rot, only:set_coordinate,setcq
-  use NEI_rot, only:nei_set_equilibrium_T
+  use NEI_rot, only:nei_set_equilibrium_T,nei_T_fullion
   implicit none
   double precision :: ro_h(1:ix,1:jx,1:kx),ro_m(1:ix,1:jx,1:kx)
   double precision :: vx_h(1:ix,1:jx,1:kx),vx_m(1:ix,1:jx,1:kx)
@@ -53,8 +54,11 @@ subroutine nei_wave
   fac=debug_parameter
   if(fac.le.0.d0) fac=1.d0
   Tinit=fac*T0*0.5d0*gm*P_m/ro_m
-  !! with helium: fully ionised H and He temperature T_norm*gm*p/rho*(1+4A)/(2+3A)
-  if(nei_he.ge.1) Tinit=fac*T0*gm*P_m/ro_m*(1.0d0+4.0d0*he_abund)/(2.0d0+3.0d0*he_abund)
+  !! with other elements: fully ionised temperature of the mixture
+  if(n_el.gt.0) then
+     call nei_T_fullion(ro_m,P_m,Tinit)
+     Tinit=fac*Tinit
+  endif
   call nei_set_equilibrium_T(U_m,Tinit)
   nei_ic_set=.true.
 

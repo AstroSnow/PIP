@@ -7,7 +7,8 @@ module HLL_rot
   !====================================================================
   use Util_rot,only:minmod_func  
   use globalvar,only:ndim,ix,jx,kx,nvar_h,nvar_m,s_order,gm &
-       ,ro_lim,pr_lim,tiny,flag_divb,cmax,n_tracer,i_tr0,flag_nei,n_levels,nei_he
+       ,ro_lim,pr_lim,tiny,flag_divb,cmax,n_tracer,i_tr0,flag_nei,n_levels
+  use NEI_elements,only:n_el,el_off,el_nst
   implicit none
   double precision,parameter::epsi=1.0d-10,acc=1.03d0
   !  use Util_rot,only:hllc_flux,hlld_flux,MinMod_func
@@ -323,14 +324,13 @@ contains
        enddo;enddo;enddo
     enddo
     if(flag_nei.ge.1) then
-       !! one group per element: hydrogen (levels + protons), helium (3 stages)
-       ng=1
-       if(nei_he.ge.1) ng=2
+       !! one group per element: hydrogen (levels + protons), then each element
+       ng=1+n_el
        do ig=1,ng
           if(ig.eq.1) then
              n1=i_tr0 ; n2=i_tr0+n_levels
           else
-             n1=i_tr0+n_levels+1 ; n2=i_tr0+n_levels+3
+             n1=i_tr0+el_off(ig-1)-1 ; n2=n1+el_nst(ig-1)-1
           endif
           do k=1,ke; do j=1,je; do i=1,ie
              fm=F(i,j,k,1,direction)

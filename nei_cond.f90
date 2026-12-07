@@ -8,13 +8,15 @@ subroutine nei_cond
 ! (T = T_norm). Heat conduction must then leave the state unchanged;
 ! the fully ionised temperature 0.5*gm*p/rho = (1+x_p)/2*... is not
 ! uniform. Use a small L_norm so that the reactions are negligible.
-! With helium (nei_he=1): He II fraction y_2 = 0.5 - 0.4 sin(2 pi x)
-! (rest He I), q = x_p + A y_2, rho = 1.5/(1+A+q) at uniform
-! p = 1.5/(gm(1+4A)), again a uniform true temperature T_norm.
+! With other elements: helium (if listed) He II fraction y_2 = 0.5 - 0.4
+! sin(2 pi x) (rest He I), other elements neutral; q = x_p + A_He y_2,
+! rho = 1.5/(1+sum A+q) at uniform p = 1.5/(gm mfac), again a uniform
+! true temperature T_norm.
 !====================================================================
   use parameters,only:pi
   use globalvar,only:ix,jx,kx,U_m,flag_bnd,dtout,tend,x,&
-       flag_mhd,flag_pip,flag_nei,gm,nei_ic_set,i_tr0,n_tracer,n_levels,nei_he,he_abund
+       flag_mhd,flag_pip,flag_nei,gm,nei_ic_set,i_tr0,n_tracer,n_levels
+  use NEI_elements, only:n_el,el_sym,el_off,el_A,el_mass
   use model_rot, only:set_coordinate,setcq
   implicit none
   double precision :: ro_h(1:ix,1:jx,1:kx),ro_m(1:ix,1:jx,1:kx)
@@ -26,7 +28,8 @@ subroutine nei_cond
   double precision :: B_y (1:ix,1:jx,1:kx)
   double precision :: B_z (1:ix,1:jx,1:kx)
   double precision :: xp(1:ix,1:jx,1:kx),y2(1:ix,1:jx,1:kx)
-  double precision start(3),end(3)
+  double precision start(3),end(3),asum,mfac,ahe
+  integer e,ehe
   integer i,n
 
   if(flag_mhd.ne.1 .or. flag_pip.ne.0 .or. flag_nei.lt.1) then
@@ -45,12 +48,22 @@ subroutine nei_cond
   enddo
   ro_m=1.5d0/(1.0d0+xp)
   P_m=1.5d0/gm
-  if(nei_he.ge.1) then
-     do i=1,ix
-        y2(i,:,:)=0.5d0-0.4d0*sin(2.0d0*pi*x(i))
+  if(n_el.gt.0) then
+     asum=0.d0 ; mfac=1.d0 ; ahe=0.d0 ; ehe=0
+     do e=1,n_el
+        asum=asum+el_A(e) ; mfac=mfac+el_A(e)*dble(el_mass(e))
+        if(trim(el_sym(e)).eq.'he') then
+           ahe=el_A(e) ; ehe=e
+        endif
      enddo
-     ro_m=1.5d0/(1.0d0+he_abund+xp+he_abund*y2)
-     P_m=1.5d0/(gm*(1.0d0+4.0d0*he_abund))
+     y2=0.d0
+     if(ehe.gt.0) then
+        do i=1,ix
+           y2(i,:,:)=0.5d0-0.4d0*sin(2.0d0*pi*x(i))
+        enddo
+     endif
+     ro_m=1.5d0/(1.0d0+asum+xp+ahe*y2)
+     P_m=1.5d0/(gm*mfac)
   endif
   vx_m=0.0d0 ; vy_m=0.0d0 ; vz_m=0.0d0
   B_x=1.0d0 ; B_y=0.0d0 ; B_z=0.0d0
@@ -62,10 +75,13 @@ subroutine nei_cond
   U_m(:,:,:,i_tr0:i_tr0+n_tracer-1)=0.0d0
   U_m(:,:,:,i_tr0)=ro_m*(1.0d0-xp)
   U_m(:,:,:,i_tr0+n_levels)=ro_m*xp
-  if(nei_he.ge.1) then
-     U_m(:,:,:,i_tr0+n_levels+1)=ro_m*(1.0d0-y2)
-     U_m(:,:,:,i_tr0+n_levels+2)=ro_m*y2
-  endif
+  do e=1,n_el  !elements neutral, helium with the He II profile
+     U_m(:,:,:,i_tr0+el_off(e)-1)=ro_m
+     if(e.eq.ehe) then
+        U_m(:,:,:,i_tr0+el_off(e)-1)=ro_m*(1.0d0-y2)
+        U_m(:,:,:,i_tr0+el_off(e))=ro_m*y2
+     endif
+  enddo
   nei_ic_set=.true.
 
   if(tend.lt.0.0) tend=0.1d0

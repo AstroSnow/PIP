@@ -3,7 +3,8 @@ module HC_rot
        flag_mhd,dt,dt_cnd,nt,hc_split,hc_sch,hc_max,x,y,z,sor_omega,total_iter,&
        neighbor,mpi_siz,total_prc,my_rank,x,y,z,tiny,hc_type,flag_mpi,flag_bnd,&
        safety_cnd,nsub_max,time,pr_lim,ro_lim,flag_cyl,&
-       flag_nei,flag_nei_fb,i_tr0,n_tracer,n_levels,nei_he,he_abund
+       flag_nei,flag_nei_fb,i_tr0,n_tracer,n_levels
+  use NEI_rot,only:nei_rho_c
   use scheme_rot,only:cq2pv_hd,pv2cq_hd,cq2pv_mhd,pv2cq_mhd
   use MPI_rot,only:mpi_double_interface
   use boundary_rot,only:PIPbnd,bnd_energy
@@ -17,31 +18,13 @@ module HC_rot
   integer ierr,status(6)
   double precision,parameter::error=1.0d-5,epsi=1.0d-5
 contains
-  !! Density that sets the heat capacity with NEI: rho_c = rho*N/(2(1+4A)),
-  !! N = particles per H atom (p = N n_H k T): 1+A+q with feedback (q =
-  !! electrons per H atom), 2+3A without (fully ionised H and He); A =
-  !! n_He/n_H (0 without helium). Hydrogen only: rho_c = rho*(1+x_p)/2 with
-  !! feedback, rho otherwise. With it te = gm*p/rho_c is the true temperature
-  !! (in the usual te units) and the thermal energy is rho_c*te/(gm*(gm-1));
-  !! the ionisation state is frozen during heat conduction.
+  !! Density that sets the heat capacity (NEI equation of state, NEI_rot
+  !! nei_rho_c; rho without NEI)
   subroutine hc_rho_c(U,nvar,ro,roc)
     integer,intent(in)::nvar
     double precision,intent(in)::U(ix,jx,kx,nvar),ro(ix,jx,kx)
     double precision,intent(out)::roc(ix,jx,kx)
-    double precision::q(ix,jx,kx),a
-    roc=ro
-    if(flag_nei.lt.1 .or. nvar.lt.i_tr0+n_tracer-1) return
-    if(nei_he.ge.1) then
-       a=he_abund
-       if(flag_nei_fb.ge.1) then
-          q=(U(:,:,:,i_tr0+n_levels)+a*(U(:,:,:,i_tr0+n_levels+2)+2.d0*U(:,:,:,i_tr0+n_levels+3)))/U(:,:,:,1)
-          roc=ro*(1.d0+a+q)/(2.d0*(1.d0+4.d0*a))
-       else
-          roc=ro*(2.d0+3.d0*a)/(2.d0*(1.d0+4.d0*a))
-       endif
-    else if(flag_nei_fb.ge.1) then
-       roc=ro*0.5d0*(1.d0+U(:,:,:,i_tr0+n_levels)/U(:,:,:,1))
-    endif
+    call nei_rho_c(U,nvar,ro,roc)
   end subroutine hc_rho_c
 
   subroutine initialize_HC(flag_hc)

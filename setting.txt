@@ -44,6 +44,7 @@ Orszag_Tang:flag_ini; flag for initial setting
 -1:domain_x; optional domain length in x (code units) for ICs that support it (shock_tube_ion); <=0: IC default
 0:n_tracer; number of passive tracers rho*X (MHD only; stored in U_m after B/psi, output as tr01,tr02,...)
 0:flag_nei; non-equilibrium ionisation tracers (0:off, 1:hydrogen nlevels bound levels + protons, MHD only, HLL branch; output nh1..,nhii; rates use flag_rad and T_norm[K], n_norm[m^-3], L_norm[m])
+none:nei_elements; NEI elements besides hydrogen (none, or a comma list of he,c,n,o,ne,mg,si,s,ca,fe; all ion stages; rates atomic/<el>_rates.dat from atomic/make_rates.py; abundances abund_<el>, default CHIANTI sun_photospheric_2007_grevesse)
 0:nei_he; NEI helium (He I, He II, He III) after the hydrogen tracers (0: off, 1: on; rates from atomic/he_rates.dat, CHIANTI)
 0.085:he_abund; n_He/n_H for nei_he=1 (CHIANTI sun_photospheric_2007_grevesse: 10^(10.93-12) = 0.085)
 1:nei_merge; NEI with nei_order=2: merge the reaction half steps of consecutive steps (1: yes, faster; 0: no); completed before every output

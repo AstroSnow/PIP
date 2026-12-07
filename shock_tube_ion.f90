@@ -5,11 +5,11 @@ subroutine shock_tube_ion
        x,y,z,dx,dy,dz,n_fraction,debug_direction,debug_option,T0,n0,Nexcite,&
        f_p_ini,f_p_p_ini,n0fac,Gm_rec_ref,colrat,gm_ion,gm_rec,expinttab,nexcite0,n_levels,&
        flag_rad,radrat,rad_temp,gm_rec_rad,gm_ion_rad,&
-       flag_nei,flag_nei_fb,nei_ic_set,i_tr0,n_tracer,domain_x,nei_he,he_abund
+       flag_nei,flag_nei_fb,nei_ic_set,i_tr0,n_tracer,domain_x
   use scheme_rot,only:pv2cq_mhd,pv2cq_hd,get_Te_MHD
   use model_rot, only:set_coordinate,setcq
   use PIP_rot, only:get_col_ion_coeff,expintread,get_radrat_fixed
-  use NEI_rot, only:nei_set_equilibrium_T,nei_electrons_per_H
+  use NEI_rot, only:nei_set_equilibrium_T,nei_T_fullion,nei_p_factor
   implicit none
   double precision :: ro_h(1:ix,1:jx,1:kx),ro_m(1:ix,1:jx,1:kx)
   double precision :: vx_h(1:ix,1:jx,1:kx),vx_m(1:ix,1:jx,1:kx)
@@ -285,26 +285,16 @@ call expintread
   !---------------------------------------------------------------------
 
   !NEI with feedback (single-fluid MHD): keep the initial temperature of the
-  !fully ionised set-up, T = T_norm*Te with Te = 0.5*gm*p/rho (hydrogen; with
-  !helium T = T_norm*gm*p/rho*(1+4A)/(2+3A)), put the ionisation state in
-  !equilibrium at it and set the pressure of the partially ionised gas,
-  !p = N n_H k T with N = 1+A+q (q = electrons per H atom): code p*(1+x_p)/2
-  !(hydrogen) or p*(1+A+q)/(2+3A) (with helium), so the effective plasma beta is
-  !beta times that factor. Without feedback the set-up is unchanged (pure MHD)
+  !fully ionised set-up (NEI_rot nei_T_fullion: T = T_norm*0.5*gm*p/rho for
+  !hydrogen, T_norm*gm*p/rho*mfac/Nfull with other elements), put the
+  !ionisation state in equilibrium at it and set the pressure of the partially
+  !ionised gas, p = N n_H k T: p times N/Nfull (nei_p_factor; (1+x_p)/2 for
+  !hydrogen), so the effective plasma beta is beta times that factor. Without feedback the set-up is unchanged (pure MHD)
   !and the tracers are put in equilibrium after the IC (Initial_rot).
   if(flag_nei.ge.1 .and. flag_nei_fb.ge.1) then
-     if(nei_he.ge.1) then
-        T_nei_init=T0*gm*p_m/ro_m*(1.0d0+4.0d0*he_abund)/(2.0d0+3.0d0*he_abund)
-     else
-        T_nei_init=T0*0.5d0*gm*p_m/ro_m
-     endif
+     call nei_T_fullion(ro_m,p_m,T_nei_init)
      call nei_set_equilibrium_T(U_m,T_nei_init)
-     if(nei_he.ge.1) then
-        call nei_electrons_per_H(U_m,xp_nei)        !(here q, electrons per H atom)
-        xp_nei=(1.0d0+he_abund+xp_nei)/(2.0d0+3.0d0*he_abund)
-     else
-        xp_nei=0.5d0*(1.0d0+U_m(:,:,:,i_tr0+n_levels)/U_m(:,:,:,1))
-     endif
+     call nei_p_factor(U_m,xp_nei)              !(here N/N_fullion)
      p_m=p_m*xp_nei
      call setcq(ro_m,vx_m,vy_m,vz_m,p_m,B_x,B_y,B_z, &
           ro_h,vx_h,vy_h,vz_h,p_h)

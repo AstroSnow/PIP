@@ -30,6 +30,7 @@ module model_rot
   use Gra_rot,only:initialize_gravity
   use visc_rot,only:initialize_visc
   use PIP_rot,only:initialize_collisional,initialize_IR,initialize_xin
+  use NEI_elements,only:nei_elem_list,nei_set_abund,nei_setup_elements,nei_n_stages,n_el
   use NEI_rot,only:initialize_nei
   use Util_rot,only:get_word
   implicit none
@@ -44,7 +45,7 @@ subroutine get_parameters
   character*8 flag_eqs
   character*200  tmp
   integer ind_e,ix0,jx0,kx0,i_tmp,r_count
-  double precision gm_d,gm_n
+  double precision gm_d,gm_n,abund_tmp
   open(11,file='setting.txt',form='formatted',status='old')
   r_count=0
   do 
@@ -260,6 +261,11 @@ subroutine get_parameters
         read(tmp(1:ind_e-1),*)nei_he
      else if(key.eq.'he_abund') then
         read(tmp(1:ind_e-1),*)he_abund
+     else if(key.eq.'nei_elements') then
+        nei_elem_list=adjustl(tmp(1:ind_e-1))
+     else if(key(1:6).eq.'abund_') then
+        read(tmp(1:ind_e-1),*)abund_tmp
+        call nei_set_abund(trim(key(7:)),abund_tmp)
      endif
      !Make config is delegated to mod.IO_rot sub.mk_config
 !     if(flag_mpi.eq.0 .or. my_rank.eq.0) then
@@ -345,19 +351,16 @@ subroutine get_parameters
          print*,'STOP'
          stop
       endif
-      if(nei_he.ge.1) then
-         if(n_tracer.gt.0 .and. n_tracer.ne.n_levels+4) then
-            print*,'flag_nei=1, nei_he=1: n_tracer is set to nlevels+4 =',n_levels+4
-         endif
-         n_tracer=n_levels+4      !hydrogen levels + protons, He I, He II, He III
-      else
-         if(n_tracer.gt.0 .and. n_tracer.ne.n_levels+1) then
-            print*,'flag_nei=1: n_tracer is set to nlevels+1 =',n_levels+1
-         endif
-         n_tracer=n_levels+1
+      !hydrogen levels + protons, then all ion stages of the listed elements
+      !(nei_elements; helium also with nei_he=1)
+      call nei_setup_elements(n_levels+1,nei_he.ge.1)
+      if(n_tracer.gt.0 .and. n_tracer.ne.n_levels+1+nei_n_stages()) then
+         print*,'flag_nei=1: n_tracer is set to',n_levels+1+nei_n_stages()
       endif
+      n_tracer=n_levels+1+nei_n_stages()
    else
       nei_he=0
+      n_el=0
    endif
 
    !passive tracers (rho*X) appended after B (and psi)
