@@ -20,7 +20,8 @@ module model_rot
        flag_bnd,dsc,output_type,flag_hll,flag_time,hc_integ,hc_type,ro_lim,pr_lim, &
        flag_hc_test,safety_cnd,nsub_max,b_cr,flag_ps,flag_cyl, &
        vd_cri,j_cri,flag_damp,damp_time,flag_rad, T0, n0, L0,flag_IR_type, &
-       flag_visc, nu_0, esav, emsavtime, rad_temp, rad_dil, rad_field, rad_spec_file, &
+       flag_visc, nu_0, esav, emsavtime, rad_temp, rad_dil, rad_field, rad_spec_file, nei_heat_eq, &
+       atm_file, atm_zmin, atm_zmax, atm_grav, atm_vamp, atm_period, atm_ncyc, &
 	ac_sav, xi_sav, ion_sav, rec_sav, col_sav, gr_sav, vs_sav, heat_sav, et_sav, ps_sav,&
 	U_m_backup,U_h_backup,n_levels,flag_photo_heating,n_tracer,i_tr0,flag_nei,flag_nei_fb,&
 	nei_order,nei_tab,nei_merge,domain_x,nei_he,he_abund
@@ -215,10 +216,26 @@ subroutine get_parameters
         read(tmp(1:ind_e-1),*)rad_temp
      else if(key.eq.'rad_dil') then
         read(tmp(1:ind_e-1),*)rad_dil
+     else if(key.eq.'nei_heat_eq') then
+        read(tmp(1:ind_e-1),*)nei_heat_eq
      else if(key.eq.'rad_field') then
         read(tmp(1:ind_e-1),*)rad_field
      else if(key.eq.'rad_spec_file') then
         rad_spec_file=adjustl(tmp(1:ind_e-1))
+     else if(key.eq.'atm_file') then
+        atm_file=adjustl(tmp(1:ind_e-1))
+     else if(key.eq.'atm_zmin') then
+        read(tmp(1:ind_e-1),*)atm_zmin
+     else if(key.eq.'atm_zmax') then
+        read(tmp(1:ind_e-1),*)atm_zmax
+     else if(key.eq.'atm_grav') then
+        read(tmp(1:ind_e-1),*)atm_grav
+     else if(key.eq.'atm_vamp') then
+        read(tmp(1:ind_e-1),*)atm_vamp
+     else if(key.eq.'atm_period') then
+        read(tmp(1:ind_e-1),*)atm_period
+     else if(key.eq.'atm_ncyc') then
+        read(tmp(1:ind_e-1),*)atm_ncyc
      else if(key.eq.'T_norm') then
         read(tmp(1:ind_e-1),*)T0
      else if(key.eq.'n_norm') then

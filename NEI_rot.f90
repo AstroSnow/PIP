@@ -76,7 +76,7 @@ module NEI_rot
 !====================================================================
   use globalvar,only:ix,jx,kx,nvar_m,gm,T0,n0,L0,n_levels,n_tracer,i_tr0,&
        flag_nei,flag_nei_fb,nei_order,nei_tab,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
-       pr_lim,he_abund,rad_dil,rad_field,rad_spec_file
+       pr_lim,he_abund,rad_dil,rad_field,rad_spec_file,nei_heat_eq
   use NEI_elements,only:n_el,el_sym,el_Z,el_mass,el_nst,el_off,el_A,nei_abund_setting
   use PIP_rot,only:get_col_ion_coeff,expintread,expint1_scaled
   use Boundary_rot,only:PIPbnd
@@ -158,6 +158,9 @@ module NEI_rot
   double precision,allocatable,save :: el_gam(:,:), el_pabs(:,:)
   !! temperature [K] of the current rates (for the recombination energy losses)
   double precision,allocatable,save :: nei_Tc(:,:,:)
+  !! fixed heating (nei_heat_eq=1, with rad_fb): -Q of the initial state (code units),
+  !! set at the first reaction step, so that the initial state is in energy balance
+  double precision,allocatable,save :: nei_Hfix(:,:,:)
 
 contains
 
@@ -1181,6 +1184,7 @@ contains
        call lin_stage(hc,rhs,Znew,act)
        if(rad_fb) then
           call q_apply(Znew,rho,Qn,act)
+          if(allocated(nei_Hfix)) Qn=Qn+nei_Hfix
           where(act) Dnew=rhsD+hc*Qn
        endif
        if(single) then
@@ -1218,6 +1222,7 @@ contains
     integer::nsub,isub
     logical::ok
     if(flag_nei.le.0) return
+    if(rad_fb .and. nei_heat_eq.ge.1 .and. .not.allocated(nei_Hfix)) call nei_set_heating(U)
     nsub=1
     do
        Utmp=U
@@ -1235,6 +1240,27 @@ contains
     enddo
     U=Utmp
   end subroutine nei_update
+
+  !! Fixed heating H = -Q of the state U (nei_heat_eq=1): the radiative losses of the
+  !! initial state are balanced, so that an initial equilibrium stays in equilibrium.
+  !! H is fixed in space (per volume, code units). (Set from the state at the first
+  !! reaction step, i.e. the initial condition; recomputed from the state on restart.)
+  subroutine nei_set_heating(U)
+    double precision,intent(in)::U(ix,jx,kx,nvar_m)
+    double precision::Z(ix,jx,kx,nz),D0(ix,jx,kx),eth0(ix,jx,kx),ep0(ix,jx,kx),Q(ix,jx,kx)
+    logical::ok
+    allocate(nei_Hfix(ix,jx,kx))
+    call nei_get_X(U,Z)
+    call nei_eth(U,eth0)
+    call nei_epot(Z,ep0)
+    D0=0.d0
+    call state_rates(Z,D0,U(:,:,:,1),eth0,ep0,ok)
+    Q=0.d0
+    call q_apply(Z,U(:,:,:,1),Q)
+    nei_Hfix=-Q
+    if(flag_mpi.eq.0 .or. my_rank.eq.0) print'(a,es11.4,a,es11.4,a)',' NEI: fixed heating H = -Q(initial state), range',&
+         minval(-Q)*n0*mfac*gm*kboltz*T0/nei_t0,' to',maxval(-Q)*n0*mfac*gm*kboltz*T0/nei_t0,' W m^-3 (rank 0)'
+  end subroutine nei_set_heating
 
   !! Complete the pending reaction half step (before an output or the end)
   subroutine nei_complete(U_h,U_m)
@@ -1280,6 +1306,7 @@ contains
        rhs=Z0+0.5d0*g*h*F0
        Q0=0.d0
        if(rad_fb) call q_apply(Z0,rho,Q0)
+       if(allocated(nei_Hfix)) Q0=Q0+nei_Hfix
        rhsD=0.5d0*g*h*Q0
        call implicit_stage(0.5d0*g*h,rhs,rhsD,Z0,D0,rho,eth0,ep0,.false.,Zs,Ds,ok,rates_ready=.true.)
        if(.not.ok) return

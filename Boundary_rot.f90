@@ -8,13 +8,19 @@ module boundary_rot
 !====================================================================
   use globalvar,only:ix,jx,kx,ndim,flag_pip,flag_mhd,nvar_h,nvar_m,&
        flag_mpi,flag_bnd,margin,neighbor,flag_divb,time,x,y,gm,dt,nt,t_order, beta, n_fraction,&
-        debug_direction
+        debug_direction,i_tr0,n_tracer
   use mpi_rot,only:mpi_bnd,mpi_bnd_onevar
   use parameters,only:pi !for the periodic drivers
 
   implicit none
   integer,allocatable,save ::sym_mhd(:,:)  
   integer,allocatable,save ::sym_hd(:,:)  
+  !! Stratified atmosphere (flag_bnd=21, set by nei_atmos): conserved variables of the
+  !! lower ghost cells (hydrostatic, equilibrium ionisation), gravity (code units,
+  !! along -x), and the velocity pulse imposed in the lower ghost cells:
+  !! v = atm_vd_amp sin(2 pi t/atm_vd_per) for t < atm_vd_ncyc*atm_vd_per
+  double precision,allocatable,save :: atm_bot(:,:)
+  double precision,save :: atm_g=0.d0, atm_vd_amp=0.d0, atm_vd_per=1.d0, atm_vd_ncyc=0.d0
 contains 
 !------------------------------------------------------------------------
   subroutine initialize_bnd
@@ -80,6 +86,8 @@ end subroutine PIPbnd
        if(neighbor(i).eq.-1) then
         if(flag_bnd(i) .EQ. 20) then
               call boundary_control_custom_mhd(U_m,ix,jx,kx,nvar_m,upper_lower,istep)
+        elseif(flag_bnd(i) .EQ. 21) then
+              call boundary_nei_atmos(U_m,upper_lower)
         elseif(flag_bnd(i) .EQ. 99) then
               call boundary_control_hc_tests(U_m,ix,jx,kx,nvar_m,upper_lower,istep)
         else
@@ -109,6 +117,8 @@ end subroutine PIPbnd
           type=2          
        else if(flag_bnd(i).eq.11) then
           type=2
+       else if(flag_bnd(i).eq.21) then
+          type=10   !(stratified atmosphere: zero gradient for single variables)
        else
           type=flag_bnd(i)
        endif
@@ -143,6 +153,8 @@ end subroutine PIPbnd
           type=2
        else if(flag_bnd(i).eq.11) then
           type=2
+       else if(flag_bnd(i).eq.21) then
+          type=10   !(stratified atmosphere: zero gradient for single variables)
        else
           type=flag_bnd(i)
        endif
@@ -184,6 +196,8 @@ end subroutine PIPbnd
           type=2
 !       else if(flag_bnd(i).eq.20) then
 !          type=2
+       else if(flag_bnd(i).eq.21) then
+          type=10   !(stratified atmosphere: zero gradient for single variables)
        else
           type=flag_bnd(i)
        endif
@@ -618,6 +632,45 @@ end subroutine boundary_control_custom_hd
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!! Stratified atmosphere along x (flag_bnd=21, 1D): lower boundary = the hydrostatic
+!! ghost cells of the initial state with the velocity pulse; upper boundary =
+!! isothermal hydrostatic extrapolation of the last cell (rho, p), zero-gradient
+!! velocity, fractions and magnetic field (transmitting)
+subroutine boundary_nei_atmos(U,upper_lower)
+  double precision,intent(inout)::U(ix,jx,kx,nvar_m)
+  integer,intent(in)::upper_lower
+  double precision::vd,ro,pr,a,vx,vy,vz,ro_e
+  integer::i,k,ie,m,n
+  m=margin(1)
+  if(upper_lower.eq.0) then
+     vd=0.d0
+     if(time.lt.atm_vd_ncyc*atm_vd_per) vd=atm_vd_amp*sin(2.d0*pi*time/atm_vd_per)
+     do i=1,m
+        U(i,:,:,:)=spread(spread(atm_bot(i,:),1,jx),2,kx)
+        U(i,:,:,2)=U(i,:,:,1)*vd
+        U(i,:,:,5)=U(i,:,:,5)+0.5d0*U(i,:,:,1)*vd*vd
+     enddo
+  else
+     ie=ix-m
+     do k=1,kx; do n=1,jx
+        ro_e=U(ie,n,k,1)
+        vx=U(ie,n,k,2)/ro_e ; vy=U(ie,n,k,3)/ro_e ; vz=U(ie,n,k,4)/ro_e
+        pr=(gm-1.d0)*(U(ie,n,k,5)-0.5d0*ro_e*(vx*vx+vy*vy+vz*vz) &
+             -0.5d0*(U(ie,n,k,6)**2+U(ie,n,k,7)**2+U(ie,n,k,8)**2))
+        a=pr/ro_e
+        do i=ie+1,ix
+           ro=ro_e*exp(-abs(atm_g)*(x(i)-x(ie))/a)
+           U(i,n,k,:)=U(ie,n,k,:)
+           U(i,n,k,1)=ro
+           U(i,n,k,2)=ro*vx ; U(i,n,k,3)=ro*vy ; U(i,n,k,4)=ro*vz
+           U(i,n,k,5)=a*ro/(gm-1.d0)+0.5d0*ro*(vx*vx+vy*vy+vz*vz) &
+                +0.5d0*(U(i,n,k,6)**2+U(i,n,k,7)**2+U(i,n,k,8)**2)
+           if(n_tracer.gt.0) U(i,n,k,i_tr0:i_tr0+n_tracer-1)=U(ie,n,k,i_tr0:i_tr0+n_tracer-1)*ro/ro_e
+        enddo
+     enddo; enddo
+  endif
+end subroutine boundary_nei_atmos
+
 subroutine boundary_control_custom_mhd(U,ix,jx,kx,nvar,dir,istep)
 !Custom boundary conditions (bnd_flag=20)
 !Velocity driver

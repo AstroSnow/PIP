@@ -499,6 +499,15 @@ contains
          mpi_comm_world,ierr)
   end function mpi_double_interface
 
+  !! In-place sum of an array over all ranks
+  subroutine mpi_sum_array(a,n)
+    integer,intent(in)::n
+    double precision,intent(inout)::a(n)
+    double precision::b(n)
+    call mpi_allreduce(a(1),b(1),n,mpi_double_precision,MPI_SUM,mpi_comm_world,ierr)   !(first elements: as the scalar calls)
+    a=b
+  end subroutine mpi_sum_array
+
   subroutine end_mpi
     call mpi_finalize(ierr)
   end subroutine end_mpi

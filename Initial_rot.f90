@@ -144,6 +144,8 @@ contains
           call jetcrosssection
        case('nei_relax')
           call nei_relax
+       case('nei_atmos')
+          call nei_atmos
        case('nei_wave')
           call nei_wave
        case('nei_cond')

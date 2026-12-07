@@ -56,6 +56,16 @@ Fixed issues are in the git history; this file lists what is still open.
   diverge from the official IDL software (the CHIANTI developer's assessment);
   do not use it for the rate tables.
 - No charge exchange for the elements (O locks to H in the chromosphere).
+- Stratified atmosphere (`flag_ini=nei_atmos`, `flag_bnd=21`): 1D only. The top
+  boundary extrapolates rho and p isothermally-hydrostatically with zero-gradient
+  velocity, so after a wave has passed, gas can fall in through it (downflows of
+  10-17 km/s at the top in `atm_wave`). The hydrostatic state is discrete
+  (trapezoid rule), not exactly balanced by the HLLD + gravity source: residual
+  flows of a few m/s over 300 s at 1 km resolution. The bottom pulse is imposed
+  in the ghost cells (velocity only), at the time of the step start.
+- `nei_heat_eq=1` (fixed heating = -Q of the initial state) with optically thin
+  radiation: the heating needed is up to ~600 W m^-3 in FAL-C (optically thin
+  Lyman alpha); realistic only once the Lyman lines are optically thick.
 
 ## Numerical schemes
 

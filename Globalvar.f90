@@ -66,8 +66,14 @@ use HDF5
   integer,save :: flag_rad,flag_photo_heating
   double precision,save :: rad_temp
   double precision,save :: rad_dil=1.d0 !dilution factor W of the radiation field J = W*B_nu(rad_temp)
+  integer,save :: nei_heat_eq=0 !NEI: 1 = fixed heating -Q(initial state) (flag_rad=2, flag_nei_fb=1)
   integer,save :: rad_field=1 !NEI radiation field: 1 W*B_nu(rad_temp), 2 tabulated (rad_spec_file, times rad_dil)
-  character*200,save :: rad_spec_file='' !NEI: tabulated mean intensity, columns lambda[A] J_lambda[erg s^-1 cm^-2 sr^-1 A^-1]
+  character*200,save :: rad_spec_file=''
+  !! stratified NEI atmosphere (flag_ini=nei_atmos): profile file, domain [km], gravity [m s^-2],
+  !! bottom velocity pulse amplitude [km/s], period [s], number of periods
+  character*200,save :: atm_file='atmos/falc.dat'
+  double precision,save :: atm_zmin=0.d0, atm_zmax=2000.d0, atm_grav=274.d0
+  double precision,save :: atm_vamp=1.d0, atm_period=30.d0, atm_ncyc=1.d0 !NEI: tabulated mean intensity, columns lambda[A] J_lambda[erg s^-1 cm^-2 sr^-1 A^-1]
   double precision,allocatable,save::GM_rec_rad(:,:,:),Gm_ion_rad(:,:,:),radrat(:,:,:,:,:),rad_cooling_h(:,:)
 
 !for coordinate system
