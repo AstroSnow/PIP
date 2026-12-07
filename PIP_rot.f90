@@ -102,6 +102,10 @@ contains
     if (flag_IR.eq.0) return    
     allocate(Gm_rec(ix,jx,kx),Gm_ion(ix,jx,kx))
     if (flag_rad .ge. 2) allocate(Gm_rec_rad(ix,jx,kx),Gm_ion_rad(ix,jx,kx))
+    ! The ionisation potential loss is used by cfl_pip_ir and source_PIP for every IR type with
+    ! flag_IR_type = 0, so allocate it here (it was previously only allocated for the n-level model)
+    if (.not.allocated(ion_pot)) allocate(ion_pot(ix,jx,kx))
+    ion_pot=0.0d0
     IR_type=flag_IR
   end subroutine initialize_IR
 
@@ -277,7 +281,7 @@ print*,'n_e',minval(U_m(:,:,:,1)*n0/n0fac),maxval(U_m(:,:,:,1)*n0/n0fac),n0
 print*,Gm_rec_ref,my_RANK,T0,n0
         !get the arbitraty heating
         allocate(arb_heat(ix,jx,kx))
-		allocate(ion_pot(ix,jx,kx))
+		if (.not.allocated(ion_pot)) allocate(ion_pot(ix,jx,kx))
 		allocate(heat_photon(ix,jx,kx))
                 allocate(cool_photon(ix,jx,kx))
 		call read_rad_cooling_hydrogen(flag_rad)
