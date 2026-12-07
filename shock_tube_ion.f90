@@ -29,7 +29,8 @@ subroutine shock_tube_ion
   double precision theta_p,phi_p,tmp,v_L(8),v_R(8),wtr,ioneq,Te_0,tfac,n1(6),tstep
   double precision,parameter::kbhat=1.38064852,mehat=9.10938356,hhat=6.62607004
   double precision,parameter::kboltz=1.38064852e-23 !Boltzmann Constant [m^2 kg s^-2 K^-1]
-  integer i,j,k,ti
+  integer i,j,k,ti,pq
+  double precision Rq(6,6),Aq(6,6),bq(6),rowq(6),tq
 
   !Find the equilibrium neutral fraction
   if(flag_IR .eq. 4) then
@@ -67,19 +68,48 @@ call expintread
 !print*,'Radrat'
 !print*,radrat(1,1,1,:,:)
       endif
-      do ti=0,50000 !Should be a while loop
-        !print*,nexcite(1,1,1,1:6)/sum(nexcite(1,1,1,1:6))!,colrat
-        n1=nexcite(1,1,1,:)
-        do i=1,6
-        do j=1,6
-            nexcite(1,1,1,i)=nexcite(1,1,1,i)+tstep*(n1(j)*colrat(1,1,1,j,i) - n1(i)*colrat(1,1,1,i,j)) !colisional step
-            if (flag_rad .eq. 1) then
-                nexcite(1,1,1,i)=nexcite(1,1,1,i)+tstep*(n1(j)*radrat(1,1,1,j,i) - n1(i)*radrat(1,1,1,i,j)) !radiative step
-            endif
-        enddo
-            nexcite(:,:,:,i)=max(nexcite(1,1,1,i),0.0) !prevent negative masses
-        enddo
-    enddo
+      !Statistical equilibrium of the 6 states at T0, n0 (collisional rates, plus the radiative rates with
+      !flag_rad >= 2), solved directly: sum_i N_i R_ij - N_j sum_k R_jk = 0 for j = 2..6 and sum N = 1.
+      !(It was an explicit relaxation of 50000 steps of 0.1/max(R), which included the radiative rates only
+      !for flag_rad = 1, so the radiative model started from the collisional equilibrium; and with the fast
+      !radiative line rates the step is too short to reach the recombination balance.)
+      Rq(:,:)=colrat(1,1,1,1:6,1:6)
+      if (flag_rad .ge. 2) Rq(:,:)=Rq(:,:)+radrat(1,1,1,1:6,1:6)
+      do i=1,6
+         Rq(i,i)=0.d0
+      enddo
+      Aq(:,:)=0.d0
+      do j=1,6
+         do i=1,6
+            Aq(j,i)=Rq(i,j)
+         enddo
+         Aq(j,j)=-sum(Rq(j,:))
+      enddo
+      Aq(1,:)=1.d0
+      bq(:)=0.d0
+      bq(1)=1.d0
+      do i=1,6   !Gaussian elimination with partial pivoting
+         pq=i
+         do j=i+1,6
+            if (abs(Aq(j,i)) .gt. abs(Aq(pq,i))) pq=j
+         enddo
+         if (pq .ne. i) then
+            rowq(:)=Aq(i,:); Aq(i,:)=Aq(pq,:); Aq(pq,:)=rowq(:)
+            tq=bq(i); bq(i)=bq(pq); bq(pq)=tq
+         endif
+         do j=i+1,6
+            tq=Aq(j,i)/Aq(i,i)
+            Aq(j,i:6)=Aq(j,i:6)-tq*Aq(i,i:6)
+            bq(j)=bq(j)-tq*bq(i)
+         enddo
+      enddo
+      do i=6,1,-1
+         bq(i)=(bq(i)-sum(Aq(i,i+1:6)*bq(i+1:6)))/Aq(i,i)
+      enddo
+      do i=1,6
+         Nexcite(:,:,:,i)=max(bq(i),0.d0)
+      enddo
+      Nexcite=Nexcite/sum(Nexcite(1,1,1,:))
       f_n=sum(Nexcite(1,1,1,1:5))/sum(Nexcite(1,1,1,1:6))
       !Reference populations per ion for the normalisation of the rates (Gm_rec_ref in set_IR), as in
       !shock_tube_photon: nexcite0(6) = 1. (Not set here before, so the n-level model could not run.)
