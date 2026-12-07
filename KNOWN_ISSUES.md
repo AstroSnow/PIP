@@ -34,6 +34,16 @@ Fixed issues are in the git history; this file lists what is still open.
 - Single-precision constants in the existing rate code (`2.18e-18`, `1.0e14`)
   limit the agreement with Saha-Boltzmann to ~1e-6.
 
+- **Helium rates from ChiantiPy differ from the CHIANTI IDL routines.** The
+  table `atomic/he_rates.dat` was generated with ChiantiPy 0.14.0
+  (`atomic/make_he_rates.py`, CHIANTI 10.0.2). Its collisional ionisation
+  rates differ from IDL `ioniz_rate` on the same database: He I -> He II
+  x0.76 / 0.82 / 0.86 / 0.91 and He II -> He III x1.09 / 1.08 / 1.07 / 1.06 at
+  log T = 4.0 / 4.3 / 4.5 / 4.7 (recombination rates identical; ChiantiPy
+  0.15.2 gives the same; not a quadrature-resolution effect). The IDL values
+  reproduce `chianti.ioneq` (He II/He I = 1.90e-9 at 1e4 K; ChiantiPy rates:
+  1.45e-9). Asked the ChiantiPy developers (December 2026).
+
 ## Numerical schemes
 
 - **SLW scheme** (`flag_sch=1`) oscillates at contact discontinuities (density
