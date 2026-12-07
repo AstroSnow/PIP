@@ -19,8 +19,9 @@ module NEI_rot
 ! the stage chains are tridiagonal (ionisation j->j+1, recombination
 ! j->j-1) and column diagonally dominant, solved without pivoting;
 ! collisional ionisation and radiative + dielectronic recombination from
-! CHIANTI 10.0.2 (atomic/<el>_rates.dat, atomic/make_rates.py, low-density
-! limit; see KNOWN_ISSUES.md).
+! CHIANTI 11.0.2 with the official CHIANTI IDL routines 11.0.5 (ioniz_rate,
+! recomb_rate; atomic/<el>_rates.dat from atomic/make_rates.sh / make_rates.pro,
+! low-density limit).
 !
 ! Composition: A_e = n_e/n_H of element e (abund_<el>; helium he_abund).
 !   n_H = rho*n0 (n_norm is the hydrogen density at rho=1); mass density

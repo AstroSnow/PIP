@@ -10,7 +10,7 @@ module NEI_elements
 !                  setting he_abund, default 0.085)
 !   nei_he=1       (older setting) adds helium to the list
 ! Each element follows all ion stages 1..Z+1 (neutral .. bare nucleus),
-! with rates from atomic/<el>_rates.dat (atomic/make_rates.py, CHIANTI).
+! with rates from atomic/<el>_rates.dat (atomic/make_rates.pro, CHIANTI IDL).
 !
 ! Tracer layout (relative index in the NEI state vector, 1-based):
 !   hydrogen 1..nh (nh = n_levels+1), element e at el_off(e)..el_off(e)+el_nst(e)-1

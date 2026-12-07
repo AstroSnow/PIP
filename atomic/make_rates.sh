@@ -1,0 +1,12 @@
+#!/bin/bash
+# Generate atomic/<el>_rates.dat with the CHIANTI IDL routines (make_rates.pro).
+# usage: atomic/make_rates.sh <element> [CHIANTI_DIR]
+#   CHIANTI_DIR: folder holding the standalone CHIANTI IDL routines (pro/) and the
+#   database (dbase/), default /media/snow/store21/CHIANTI_11
+set -e
+el=$1
+CH=${2:-/media/snow/store21/CHIANTI_11}
+here=$(cd "$(dirname "$0")" && pwd)
+export XUVTOP=$CH/dbase
+cd "$here"
+IDL_PATH="+$here:+$CH/pro:<IDL_DEFAULT>" idl -quiet -e "defsysv,'!xuvtop',getenv('XUVTOP') & defsysv,'!abund_file','' & defsysv,'!ioneq_file','' & make_rates,'$el'"

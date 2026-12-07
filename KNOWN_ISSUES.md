@@ -34,20 +34,15 @@ Fixed issues are in the git history; this file lists what is still open.
 - Single-precision constants in the existing rate code (`2.18e-18`, `1.0e14`)
   limit the agreement with Saha-Boltzmann to ~1e-6.
 
-- **Element rates from ChiantiPy differ from the CHIANTI IDL routines.** The
-  tables `atomic/<el>_rates.dat` are generated with ChiantiPy 0.14.0
-  (`atomic/make_rates.py`, CHIANTI 10.0.2). Their collisional ionisation
-  rates differ from IDL `ioniz_rate` on the same database, most at
-  chromospheric temperatures: He I -> He II x0.76 / 0.82 / 0.86 / 0.91 and
-  He II -> He III x1.09 / 1.08 / 1.07 / 1.06 at log T = 4.0 / 4.3 / 4.5 / 4.7;
-  O I x1.19-1.06 and O II x0.77-0.87 at log T 3.7-4.5; O III-O VII x1.00-1.07
-  at log T 5.0-5.7; also Mg I/III, Ca I-III up to 25%. Recombination rates
-  are identical; ChiantiPy 0.15.2 gives the same; not a quadrature-resolution
-  effect. The IDL values reproduce `chianti.ioneq` (He II/He I = 1.90e-9 at
-  1e4 K; ChiantiPy rates: 1.45e-9). With the ChiantiPy tables the oxygen
-  equilibrium agrees with `chianti.ioneq` to 0-3% at log T 5.0-6.0 (O VI to
-  the third decimal) and 5-8% at log T 4.3-4.7. Asked the ChiantiPy
-  developers (December 2026).
+- **Element rate tables come from the CHIANTI IDL routines, not ChiantiPy.**
+  `atomic/<el>_rates.dat` are generated with `atomic/make_rates.sh` (IDL,
+  `ioniz_rate`/`recomb_rate`, CHIANTI database 11.0.2, routines 11.0.5,
+  standalone in /media/snow/store21/CHIANTI_11); they reproduce
+  `chianti.ioneq` (version 11) to 4e-4 for He and O. ChiantiPy (0.14.0 and
+  0.15.2) gives ionisation rates up to ~30% different at chromospheric
+  temperatures (He I x0.76 at 1e4 K, O I-VI -17% to +26%) and is known to
+  diverge from the official IDL software (the CHIANTI developer's assessment);
+  do not use it for the rate tables.
 - Elements other than hydrogen have collisional ionisation and recombination
   only: no photoionisation (needed for Mg, Ca in the chromosphere) and no
   charge exchange (O locks to H in the chromosphere).
