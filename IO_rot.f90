@@ -552,6 +552,7 @@ contains
 
   subroutine reread_variables
     integer i
+    character(20) nexc_rd
 
     call set_initial_out
 
@@ -577,9 +578,17 @@ contains
       call read_3D_array('ion', gm_ion(:,:,:))
       call read_3D_array('rec', gm_rec(:,:,:))
       if (flag_ir_type .eq.0) then
-        allocate(arb_heat(ix,jx,kx))
+        if (.not.allocated(arb_heat)) allocate(arb_heat(ix,jx,kx))
         call read_3D_array('aheat', arb_heat(:,:,:))
   	  endif
+    endif
+
+    if(flag_pip.eq.1.and.flag_ir.eq.4) then
+      if (.not.allocated(Nexcite)) allocate(Nexcite(ix,jx,kx,6))
+      do i=1,n_levels+1
+        write(nexc_rd, '(a, i0)') 'nexcite', i
+        call read_3D_array(trim(nexc_rd), Nexcite(:,:,:,i))
+      enddo
     endif
 
     if(flag_grav.ge.1) then

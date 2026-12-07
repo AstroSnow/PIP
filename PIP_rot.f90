@@ -133,6 +133,7 @@ contains
     double precision,intent(inout)::U_h(ix,jx,kx,nvar_h),U_m(ix,jx,kx,nvar_m)
     double precision Te_n(ix,jx,kx),Te_p(ix,jx,kx),Te_e(ix,jx,kx)
     double precision xi_n_tmp(ix,jx,kx)
+    logical,save::ir4_setup_done=.false. ! case 4 one-off set-up, done on the first call (also after a restart)
     double precision :: gm_ion_temp(ix,jx,kx),gm_rec_temp(ix,jx,kx)
     double precision Te_0
     integer:: ierr
@@ -254,7 +255,8 @@ contains
 		stop
 	endif
 
-    if(nout .eq. 0 .and. flag_restart.eq.-1) then
+    if(.not.ir4_setup_done) then
+      ir4_setup_done=.true.
 
 !        allocate(expinttab(4,10000)) !table for the exponential integral table
 !        call expintread
@@ -280,10 +282,10 @@ print*,'n_e',minval(U_m(:,:,:,1)*n0/n0fac),maxval(U_m(:,:,:,1)*n0/n0fac),n0
         !allocate(Nexcite(ix,jx,kx,6)) !Allocate the fractional array (allocated in IC)
 print*,Gm_rec_ref,my_RANK,T0,n0
         !get the arbitraty heating
-        allocate(arb_heat(ix,jx,kx))
+        if (.not.allocated(arb_heat)) allocate(arb_heat(ix,jx,kx))
 		if (.not.allocated(ion_pot)) allocate(ion_pot(ix,jx,kx))
-		allocate(heat_photon(ix,jx,kx))
-                allocate(cool_photon(ix,jx,kx))
+		if (.not.allocated(heat_photon)) allocate(heat_photon(ix,jx,kx))
+                if (.not.allocated(cool_photon)) allocate(cool_photon(ix,jx,kx))
 		call read_rad_cooling_hydrogen(flag_rad)
 		
         call IRgetionpot(U_h(:,:,:,1),Te_p,ion_pot,heat_photon,cool_photon) 

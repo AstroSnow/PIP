@@ -21,7 +21,9 @@ contains
     double precision get_next_output
     if(type.eq.0) then
        if (flag_restart.ge.0) then
-         get_next_output=start_t+(nout-flag_restart)*dt
+         ! outputs on the same times as the run being restarted (which started at t = 0), not shifted by
+         ! the restart time (was start_t+(nout-flag_restart)*dt)
+         get_next_output=nout*dt
 !       if (my_rank.eq.0) print *,get_next_output,start_t
        else
          get_next_output=nout*dt
