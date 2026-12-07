@@ -12,7 +12,7 @@ module solver_rot
        flag_divb,flag_grav,flag_amb,flag_artvis,flag_resi,flag_heat,&
        flag_visc,dt,dx,dy,dz,t_order,margin,dsc,dxc,dyc,dzc,ig,nt,x,flag_col, &
        flag_ir,no_advection,x,y,z,s_order,flag_hll,flag_time,hc_integ, &
-       flag_hc_test,flag_cyl,gra,flag_damp,flag_rad
+       flag_hc_test,flag_cyl,gra,flag_damp,flag_rad,Nexcite
   ! This is the HLLD solver routines
   use HLL_rot,only:hll_fluxes_ideal_hd,hll_fluxes_ideal_mhd, &
        hllc_fluxes_ideal,hlld_fluxes_ideal
@@ -34,6 +34,7 @@ module solver_rot
 
   implicit none
   integer n,order,ii
+  double precision,allocatable,save :: Nexcite_step0(:,:,:,:) !n-level populations at the start of the step
 
 contains 
 !------------------------------------------------------------------------
@@ -67,6 +68,12 @@ contains
 
     U_m0=U_m
     U_h0=U_h
+    !n-level model: the level populations at the start of the step. Every RK stage advances them from here
+    !(as add_flux_rk advances U from U0), so one step integrates them over dt, not over the sum of the stages
+    if (flag_IR .eq. 4) then
+       if (.not.allocated(Nexcite_step0)) allocate(Nexcite_step0,mold=Nexcite)
+       Nexcite_step0=Nexcite
+    endif
 
     call set_dt_coll(dt_coll,t_order)
     
@@ -221,6 +228,9 @@ contains
        endif
 
     if (flag_IR .eq. 4) then
+        !from the populations at the start of the step (see run_solver): the stages were cumulative, so a
+        !step advanced the populations by the sum of the stage lengths (1.5 dt with t_order = 2)
+        Nexcite=Nexcite_step0
         call hydrogen_excitation_update(dt_sub,U_m(:,:,:,:),U_h(:,:,:,:))
     endif
 
