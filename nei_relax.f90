@@ -12,9 +12,9 @@ subroutine nei_relax
 !====================================================================
   use globalvar,only:ix,jx,kx,U_m,flag_bnd,dtout,tend,T0,&
        flag_mhd,flag_pip,flag_nei,debug_parameter,gm,nei_ic_set,&
-       flag_nei_fb,i_tr0,n_tracer
+       flag_nei_fb,i_tr0,n_tracer,n_levels,nei_he,he_abund
   use model_rot, only:set_coordinate,setcq
-  use NEI_rot, only:nei_set_equilibrium_T
+  use NEI_rot, only:nei_set_equilibrium_T,nei_electrons_per_H
   implicit none
   double precision :: ro_h(1:ix,1:jx,1:kx),ro_m(1:ix,1:jx,1:kx)
   double precision :: vx_h(1:ix,1:jx,1:kx),vx_m(1:ix,1:jx,1:kx)
@@ -24,7 +24,7 @@ subroutine nei_relax
   double precision :: B_x (1:ix,1:jx,1:kx)
   double precision :: B_y (1:ix,1:jx,1:kx)
   double precision :: B_z (1:ix,1:jx,1:kx)
-  double precision :: Tinit(1:ix,1:jx,1:kx)
+  double precision :: Tinit(1:ix,1:jx,1:kx),q(1:ix,1:jx,1:kx)
   double precision start(3),end(3)
   integer n
 
@@ -41,6 +41,8 @@ subroutine nei_relax
 
   ro_m=1.0d0
   P_m=2.0d0/gm      !! Te = 0.5*gm*p/rho = 1  <=>  T = T_norm
+  !! with helium (fully ionised H and He): p = (2+3A)/(gm(1+4A)) rho for T = T_norm
+  if(nei_he.ge.1) P_m=ro_m*(2.0d0+3.0d0*he_abund)/(gm*(1.0d0+4.0d0*he_abund))
   vx_m=0.0d0 ; vy_m=0.0d0 ; vz_m=0.0d0
   B_x=0.5d0 ; B_y=0.0d0 ; B_z=0.0d0
   ro_h=0.d0 ; vx_h=0.d0 ; vy_h=0.d0 ; vz_h=0.d0 ; P_h=0.d0
@@ -56,9 +58,15 @@ subroutine nei_relax
   call nei_set_equilibrium_T(U_m,Tinit)
   nei_ic_set=.true.
 
-  !! with feedback: p = (1+x_p) n_H k T_norm, i.e. Te=0.5*gm*p/rho=(1+x_p)/2
+  !! with feedback: p = (1+x_p) n_H k T_norm, i.e. Te=0.5*gm*p/rho=(1+x_p)/2;
+  !! with helium p = N n_H k T_norm, N = 1+A+q: p = rho*(1+A+q)/(gm(1+4A))
   if(flag_nei_fb.ge.1) then
-     P_m=(1.0d0+U_m(:,:,:,i_tr0+n_tracer-1)/U_m(:,:,:,1))*ro_m/gm
+     if(nei_he.ge.1) then
+        call nei_electrons_per_H(U_m,q)
+        P_m=ro_m*(1.0d0+he_abund+q)/(gm*(1.0d0+4.0d0*he_abund))
+     else
+        P_m=(1.0d0+U_m(:,:,:,i_tr0+n_levels)/U_m(:,:,:,1))*ro_m/gm
+     endif
      U_m(:,:,:,5)=P_m/(gm-1.0d0)+0.5d0*(B_x**2+B_y**2+B_z**2)
   endif
 

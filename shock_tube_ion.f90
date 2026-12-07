@@ -5,11 +5,11 @@ subroutine shock_tube_ion
        x,y,z,dx,dy,dz,n_fraction,debug_direction,debug_option,T0,n0,Nexcite,&
        f_p_ini,f_p_p_ini,n0fac,Gm_rec_ref,colrat,gm_ion,gm_rec,expinttab,nexcite0,n_levels,&
        flag_rad,radrat,rad_temp,gm_rec_rad,gm_ion_rad,&
-       flag_nei,flag_nei_fb,nei_ic_set,i_tr0,n_tracer,domain_x
+       flag_nei,flag_nei_fb,nei_ic_set,i_tr0,n_tracer,domain_x,nei_he,he_abund
   use scheme_rot,only:pv2cq_mhd,pv2cq_hd,get_Te_MHD
   use model_rot, only:set_coordinate,setcq
   use PIP_rot, only:get_col_ion_coeff,expintread,get_radrat_fixed
-  use NEI_rot, only:nei_set_equilibrium_T
+  use NEI_rot, only:nei_set_equilibrium_T,nei_electrons_per_H
   implicit none
   double precision :: ro_h(1:ix,1:jx,1:kx),ro_m(1:ix,1:jx,1:kx)
   double precision :: vx_h(1:ix,1:jx,1:kx),vx_m(1:ix,1:jx,1:kx)
@@ -285,23 +285,34 @@ call expintread
   !---------------------------------------------------------------------
 
   !NEI with feedback (single-fluid MHD): keep the initial temperature of the
-  !fully ionised set-up, T = T_norm*Te with Te = 0.5*gm*p/rho, put the hydrogen
-  !levels in equilibrium at it and set the pressure of the partially ionised
-  !gas, p = (1+x_p) n_H k T (code: p*(1+x_p)/2), so the effective plasma beta is
-  !beta*(1+x_p)/2. Without feedback the set-up is unchanged (pure MHD) and the
-  !tracers are put in equilibrium after the IC (Initial_rot).
+  !fully ionised set-up, T = T_norm*Te with Te = 0.5*gm*p/rho (hydrogen; with
+  !helium T = T_norm*gm*p/rho*(1+4A)/(2+3A)), put the ionisation state in
+  !equilibrium at it and set the pressure of the partially ionised gas,
+  !p = N n_H k T with N = 1+A+q (q = electrons per H atom): code p*(1+x_p)/2
+  !(hydrogen) or p*(1+A+q)/(2+3A) (with helium), so the effective plasma beta is
+  !beta times that factor. Without feedback the set-up is unchanged (pure MHD)
+  !and the tracers are put in equilibrium after the IC (Initial_rot).
   if(flag_nei.ge.1 .and. flag_nei_fb.ge.1) then
-     T_nei_init=T0*0.5d0*gm*p_m/ro_m
+     if(nei_he.ge.1) then
+        T_nei_init=T0*gm*p_m/ro_m*(1.0d0+4.0d0*he_abund)/(2.0d0+3.0d0*he_abund)
+     else
+        T_nei_init=T0*0.5d0*gm*p_m/ro_m
+     endif
      call nei_set_equilibrium_T(U_m,T_nei_init)
-     xp_nei=U_m(:,:,:,i_tr0+n_tracer-1)/U_m(:,:,:,1)
-     p_m=p_m*0.5d0*(1.0d0+xp_nei)
+     if(nei_he.ge.1) then
+        call nei_electrons_per_H(U_m,xp_nei)        !(here q, electrons per H atom)
+        xp_nei=(1.0d0+he_abund+xp_nei)/(2.0d0+3.0d0*he_abund)
+     else
+        xp_nei=0.5d0*(1.0d0+U_m(:,:,:,i_tr0+n_levels)/U_m(:,:,:,1))
+     endif
+     p_m=p_m*xp_nei
      call setcq(ro_m,vx_m,vy_m,vz_m,p_m,B_x,B_y,B_z, &
           ro_h,vx_h,vy_h,vz_h,p_h)
      U_m(:,:,:,i_tr0:i_tr0+n_tracer-1)=0.d0
      call nei_set_equilibrium_T(U_m,T_nei_init)
      nei_ic_set=.true.
      if(my_rank.eq.0) print*,'shock_tube_ion NEI feedback: T_init [K] =',maxval(T_nei_init),&
-          ' x_p =',maxval(xp_nei),' effective beta =',beta*0.5d0*(1.0d0+maxval(xp_nei))
+          ' pressure factor =',maxval(xp_nei),' effective beta =',beta*maxval(xp_nei)
   endif
 
   !Set the reference recombination rate

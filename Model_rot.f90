@@ -22,7 +22,8 @@ module model_rot
        vd_cri,j_cri,flag_damp,damp_time,flag_rad, T0, n0, L0,flag_IR_type, &
        flag_visc, nu_0, esav, emsavtime, rad_temp, &
 	ac_sav, xi_sav, ion_sav, rec_sav, col_sav, gr_sav, vs_sav, heat_sav, et_sav, ps_sav,&
-	U_m_backup,U_h_backup,n_levels,flag_photo_heating,n_tracer,i_tr0,flag_nei,flag_nei_fb,nei_order,nei_tab,nei_merge,domain_x
+	U_m_backup,U_h_backup,n_levels,flag_photo_heating,n_tracer,i_tr0,flag_nei,flag_nei_fb,&
+	nei_order,nei_tab,nei_merge,domain_x,nei_he,he_abund
   use scheme_rot,only:pv2cq_mhd,pv2cq_hd
   use HC_rot,only:initialize_HC
   use Res_rot,only:initialize_resistivity
@@ -255,6 +256,10 @@ subroutine get_parameters
         read(tmp(1:ind_e-1),*)nei_merge
      else if(key.eq.'domain_x') then
         read(tmp(1:ind_e-1),*)domain_x
+     else if(key.eq.'nei_he') then
+        read(tmp(1:ind_e-1),*)nei_he
+     else if(key.eq.'he_abund') then
+        read(tmp(1:ind_e-1),*)he_abund
      endif
      !Make config is delegated to mod.IO_rot sub.mk_config
 !     if(flag_mpi.eq.0 .or. my_rank.eq.0) then
@@ -340,10 +345,19 @@ subroutine get_parameters
          print*,'STOP'
          stop
       endif
-      if(n_tracer.gt.0 .and. n_tracer.ne.n_levels+1) then
-         print*,'flag_nei=1: n_tracer is set to nlevels+1 =',n_levels+1
+      if(nei_he.ge.1) then
+         if(n_tracer.gt.0 .and. n_tracer.ne.n_levels+4) then
+            print*,'flag_nei=1, nei_he=1: n_tracer is set to nlevels+4 =',n_levels+4
+         endif
+         n_tracer=n_levels+4      !hydrogen levels + protons, He I, He II, He III
+      else
+         if(n_tracer.gt.0 .and. n_tracer.ne.n_levels+1) then
+            print*,'flag_nei=1: n_tracer is set to nlevels+1 =',n_levels+1
+         endif
+         n_tracer=n_levels+1
       endif
-      n_tracer=n_levels+1
+   else
+      nei_he=0
    endif
 
    !passive tracers (rho*X) appended after B (and psi)

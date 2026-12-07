@@ -75,6 +75,8 @@ use HDF5
   integer,save::flag_nei=0,flag_nei_fb=0 !flag_nei_fb=1: feedback on the plasma (EOS, energy)
   integer,save::nei_order=2 !1: Lie splitting + backward Euler, 2: Strang splitting + TR-BDF2
   integer,save::nei_tab=1   !1: tabulated collisional rates, 0: evaluated directly
+  integer,save::nei_he=0    !1: helium (He I, He II, He III) tracers after the hydrogen tracers
+  double precision,save::he_abund=0.085d0 !n_He/n_H (used with nei_he=1)
   integer,save::nei_merge=1 !nei_order=2: 1 merges the two reaction half steps between consecutive steps
   logical,save::nei_ic_set=.false. !set .true. in an IC that sets the NEI tracers itself
 !optional domain length in x for initial conditions that support it (<=0: IC default)

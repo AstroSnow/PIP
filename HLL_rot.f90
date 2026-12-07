@@ -7,7 +7,7 @@ module HLL_rot
   !====================================================================
   use Util_rot,only:minmod_func  
   use globalvar,only:ndim,ix,jx,kx,nvar_h,nvar_m,s_order,gm &
-       ,ro_lim,pr_lim,tiny,flag_divb,cmax,n_tracer,i_tr0,flag_nei
+       ,ro_lim,pr_lim,tiny,flag_divb,cmax,n_tracer,i_tr0,flag_nei,n_levels,nei_he
   implicit none
   double precision,parameter::epsi=1.0d-10,acc=1.03d0
   !  use Util_rot,only:hllc_flux,hlld_flux,MinMod_func
@@ -308,7 +308,7 @@ contains
     double precision,intent(inout)::F(ix,jx,kx,nvar_m,3)
     double precision,intent(in)::V_L(ix,jx,kx,nvar_m)
     double precision,intent(in)::V_R(ix,jx,kx,nvar_m)
-    integer :: i,j,k,n,ie,je,ke,n1,n2
+    integer :: i,j,k,n,ie,je,ke,n1,n2,ig,ng
     double precision :: fm,xs
 
     ie=ix ; je=jx ; ke=kx
@@ -323,16 +323,25 @@ contains
        enddo;enddo;enddo
     enddo
     if(flag_nei.ge.1) then
-       n1=i_tr0 ; n2=i_tr0+n_tracer-1
-       do k=1,ke; do j=1,je; do i=1,ie
-          fm=F(i,j,k,1,direction)
-          if(fm.ge.0.d0) then
-             xs=sum(V_L(i,j,k,n1:n2))
+       !! one group per element: hydrogen (levels + protons), helium (3 stages)
+       ng=1
+       if(nei_he.ge.1) ng=2
+       do ig=1,ng
+          if(ig.eq.1) then
+             n1=i_tr0 ; n2=i_tr0+n_levels
           else
-             xs=sum(V_R(i,j,k,n1:n2))
+             n1=i_tr0+n_levels+1 ; n2=i_tr0+n_levels+3
           endif
-          if(xs.gt.0.d0) F(i,j,k,n1:n2,direction)=F(i,j,k,n1:n2,direction)/xs
-       enddo;enddo;enddo
+          do k=1,ke; do j=1,je; do i=1,ie
+             fm=F(i,j,k,1,direction)
+             if(fm.ge.0.d0) then
+                xs=sum(V_L(i,j,k,n1:n2))
+             else
+                xs=sum(V_R(i,j,k,n1:n2))
+             endif
+             if(xs.gt.0.d0) F(i,j,k,n1:n2,direction)=F(i,j,k,n1:n2,direction)/xs
+          enddo;enddo;enddo
+       enddo
     endif
   end subroutine set_tracer_fluxes
 
