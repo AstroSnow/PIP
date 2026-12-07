@@ -56,31 +56,41 @@ module NEI_rot
 !   V0 = sqrt(gm k_B T0 / m_p), t0 = L0/V0                  [m/s], [s]
 !   energy density unit n0*mfac*m_p*V0^2 = n0*mfac*gm*k_B*T0
 !
+! Radiation (flag_rad=2; nei_rad_init): optically thin, in a fixed external
+! field J_nu = rad_dil*B_nu(rad_temp) (rad_field=1) or rad_dil*tabulated
+! spectrum (rad_field=2, rad_spec_file): hydrogen bound-bound, photoionisation
+! and radiative recombination (as get_radrat_fixed, integrated numerically over
+! J); photoionisation of the other elements (Verner et al. 1996). With feedback
+! the radiative energy source Q (absorbed - emitted power) changes the thermal +
+! potential energy; collisional processes exchange potential and thermal energy.
+! Output Q_nei [W m^-3].
+!
 ! TODO / future work:
-!   - radiative rates (flag_rad>=2): currently the existing optically
-!     thin, fixed-T_rad rates for hydrogen (get_radrat_fixed); to be
-!     revisited (Lyman continuum optical thickness, photo-heating/cooling
-!     energy terms are not in the feedback yet); photoionisation and charge
-!     exchange of the other elements are not included.
+!   - radiation: no optical depth effects (Lyman lines and continuum are
+!     optically thick in the chromosphere); the recombination energy loss of the
+!     elements is chi + k T_e per recombination (approximate); no charge
+!     exchange; photoionisation from the ground state (outer shell) only.
 !   - heat conduction uses the NEI temperature (nei_rho_c); any new
 !     temperature-dependent module must do the same. Conductivity is
 !     still Spitzer.
 !====================================================================
   use globalvar,only:ix,jx,kx,nvar_m,gm,T0,n0,L0,n_levels,n_tracer,i_tr0,&
        flag_nei,flag_nei_fb,nei_order,nei_tab,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
-       pr_lim,he_abund
+       pr_lim,he_abund,rad_dil,rad_field,rad_spec_file
   use NEI_elements,only:n_el,el_sym,el_Z,el_mass,el_nst,el_off,el_A,nei_abund_setting
-  use PIP_rot,only:get_col_ion_coeff,get_radrat_fixed,expintread
+  use PIP_rot,only:get_col_ion_coeff,expintread,expint1_scaled
   use Boundary_rot,only:PIPbnd
   implicit none
   private
   public :: initialize_nei,nei_update,nei_set_equilibrium,nei_set_equilibrium_T,&
        nei_diagnostics,nei_rates,nei_complete,nei_dt_pending,nei_electrons_per_H,&
        nei_T_fullion,nei_p_factor,nei_p_fullion,nei_rho_c,&
-       nei_t0,nei_v0,nei_T_floor,nei_eps_code
+       nei_t0,nei_v0,nei_T_floor,nei_eps_code,nei_rad_on
 
   double precision,parameter :: kboltz=1.380649d-23, m_proton=1.67262192d-27
   double precision,parameter :: eV=1.602176634d-19
+  double precision,parameter :: hplanck=6.62607015d-34, clight=299792458.d0, m_elec=9.1093837015d-31
+  double precision,parameter :: eps_0=8.8541878128d-12, pi_c=3.14159265358979323846d0
   !! Rates are evaluated at T >= nei_T_floor: the collisional tables
   !! (expintcalc/colexp.dat) stop at E/kT=108 (1460 K for the ground state)
   !! and the detailed-balance factor exp(E/kT) overflows at a few hundred K.
@@ -120,8 +130,40 @@ module NEI_rot
   !! rates per particle [s^-1] in each cell: el_rion(i,j,k,s,e) stage s -> s+1,
   !! el_rrec(i,j,k,s,e) stage s+1 -> s (s=1..Z_e)
   double precision,allocatable,save :: el_rion(:,:,:,:,:), el_rrec(:,:,:,:,:)
+  !! ionisation energies of the element stages [J]: el_chi(s,e) stage s -> s+1
+  double precision,allocatable,save :: el_chi(:,:)
+  !! ---- Optically thin radiation (flag_rad>=2; nei_rad_init) ----
+  !! rad_on: radiative rates; rad_fb: with feedback the radiative energy source
+  !! Q (absorbed - emitted power) changes the thermal + potential energy
+  logical,save :: rad_on=.false., rad_fb=.false.
+  !! photon energy grid of the frequency integrals: E_k = E_th exp(k rad_dl) up to rad_Emax
+  double precision,parameter :: rad_dl=5.d-4, rad_Emax=1.d5*1.602176634d-19
+  !! tabulated field (rad_field=2): ln E [J] ascending, ln J_nu [W m^-2 Hz^-1 sr^-1]
+  integer,save :: spec_n=0
+  double precision,allocatable,save :: spec_lnE(:), spec_lnJ(:)
+  !! hydrogen: level binding energies h_Eb [J] (as get_col_ion_coeff), statistical
+  !! weights, bound-bound + photoionisation rates h_lin(a,b) [s^-1] (independent of
+  !! the plasma), absorbed power per atom h_pabs(n) [W], spontaneous recombination
+  !! coefficient h_c(n) = 8 pi sigma_n nu_n^3/c^2 [s^-1], and ln of the stimulated
+  !! recombination integrals h_lnS(n,m) [s^-1] and their emitted power h_lnSE(n,m) [W]
+  !! on a uniform ln T_e grid (rt_n points, nei_T_floor..tab_Tmax)
+  integer,parameter :: rt_n=2001
+  double precision,save :: rt_lnT0, rt_dlnT
+  double precision,save :: h_Eb(5), h_g(5)
+  double precision,allocatable,save :: h_lin(:,:), h_pabs(:), h_c(:), h_lnS(:,:), h_lnSE(:,:)
+  !! power emitted per proton by radiative recombination to level n [W] (each cell)
+  double precision,allocatable,save :: h_erec(:,:,:,:)
+  !! elements: photoionisation rate el_gam(s,e) [s^-1] and absorbed power el_pabs(s,e) [W]
+  !! of stage s (Verner et al. 1996 cross-sections, outer shell)
+  double precision,allocatable,save :: el_gam(:,:), el_pabs(:,:)
+  !! temperature [K] of the current rates (for the recombination energy losses)
+  double precision,allocatable,save :: nei_Tc(:,:,:)
 
 contains
+
+  logical function nei_rad_on()
+    nei_rad_on=rad_on
+  end function nei_rad_on
 
   subroutine initialize_nei
     integer :: k,e,j
@@ -149,10 +191,12 @@ contains
        el_lgS=-300.d0 ; el_lgA=-300.d0
        allocate(el_rion(ix,jx,kx,smax,n_el),el_rrec(ix,jx,kx,smax,n_el))
        el_rion=0.d0 ; el_rrec=0.d0
+       allocate(el_chi(smax,n_el)) ; el_chi=0.d0
        !! abundances and composition
        asum=0.d0 ; mfac=1.d0 ; nfull=2.d0
        do e=1,n_el
           call nei_read_table(e,chi,mass_file)
+          el_chi(1:el_Z(e),e)=chi(1:el_Z(e))*eV
           el_A(e)=nei_abund_setting(el_sym(e))
           if(trim(el_sym(e)).eq.'he' .and. el_A(e).lt.0.d0) el_A(e)=he_abund
           if(el_A(e).lt.0.d0) el_A(e)=tab_abund_default
@@ -181,6 +225,7 @@ contains
     if(flag_rad.ge.2) radrat=0.d0
     call expintread
     if(nei_tab.ge.1) call nei_build_table
+    call nei_rad_init
     if(flag_mpi.eq.0 .or. my_rank.eq.0) then
        print*,'NEI hydrogen: levels (bound + continuum) =',nh,' tracers from index',i_tr0
        do e=1,n_el
@@ -205,7 +250,6 @@ contains
        else
           print*,'NEI: first order in time (Lie splitting, backward Euler)'
        endif
-       if(flag_rad.ge.2) print*,'NEI: radiative rates on, T_rad=',rad_temp
     endif
   end subroutine initialize_nei
 
@@ -407,15 +451,26 @@ contains
   !! Diagnostics for output: temperature [K] (not floored; EOS with the
   !! ionisation state when flag_nei_fb>=1, fully ionised otherwise) and
   !! electron density q n_H [m^-3]
-  subroutine nei_diagnostics(U,Tphys,ne)
+  !! Qrad (optional, flag_rad>=2): radiative energy source (absorbed - emitted
+  !! power) [W m^-3] (with feedback it changes the thermal + potential energy)
+  subroutine nei_diagnostics(U,Tphys,ne,Qrad)
     double precision,intent(in)::U(ix,jx,kx,nvar_m)
     double precision,intent(out)::Tphys(ix,jx,kx),ne(ix,jx,kx)
+    double precision,intent(out),optional::Qrad(ix,jx,kx)
     double precision::eth(ix,jx,kx),Z(ix,jx,kx,nz),q(ix,jx,kx)
     call nei_get_X(U,Z)
     call nei_q(Z,q)
     call nei_eth(U,eth)
     call nei_T_raw(U(:,:,:,1),eth,q,Tphys)
     ne=q*U(:,:,:,1)*n0
+    if(present(Qrad)) then
+       Qrad=0.d0
+       if(.not.rad_on) return
+       if(nei_tab.le.0) Nexcite=Z(:,:,:,1:nh)
+       call nei_rates(max(Tphys,nei_T_floor),ne)
+       call q_apply(Z,U(:,:,:,1),Qrad)
+       Qrad=Qrad*n0*mfac*gm*kboltz*T0/nei_t0
+    endif
   end subroutine nei_diagnostics
 
   !! Rates R(a,b) [s^-1] for all cells into colrat (+radrat) and the element rates
@@ -430,9 +485,402 @@ contains
     else
        call get_col_ion_coeff(Tphys,ne,g1,g2)
     endif
-    if(flag_rad.ge.2) call get_radrat_fixed(rad_temp,Tphys,Tphys,ne,g1,g2)
+    if(rad_on) then
+       call nei_h_radrates(Tphys,ne,act)
+       nei_Tc=Tphys
+    endif
     if(n_el.gt.0) call nei_el_rates(Tphys,ne,act)
   end subroutine nei_rates
+
+  !! ===================== Optically thin radiation (flag_rad>=2) =====================
+  !! Radiation field: rad_field=1 J_nu = rad_dil*B_nu(rad_temp); rad_field=2
+  !! J_nu = rad_dil*(spectrum of rad_spec_file). The plasma is optically thin: J is
+  !! the same everywhere and is not changed by the plasma.
+  !! Hydrogen (n_levels bound levels): the formulas of get_radrat_fixed (PIP_rot),
+  !! evaluated for a general J by numerical integration over frequency:
+  !!  - bound-bound: R_lu = B_lu J(nu_lu), R_ul = (g_l/g_u) B_lu (2 h nu^3/c^2 + J)
+  !!    (= A_ul + B_ul J), Goldwire (1968) oscillator strengths;
+  !!  - photoionisation: R_nc = 4 pi int sigma_n J/(h nu) dnu, Kramers sigma_n
+  !!    propto nu^-3 with threshold Gaunt factors;
+  !!  - radiative recombination (Milne relation, spontaneous + stimulated):
+  !!    R_cn = (n_n/n_p)*_Saha(T_e,n_e) 4 pi int sigma_n/(h nu) (2 h nu^3/c^2 + J) exp(-h nu/k T_e) dnu
+  !!    = s_n [h_c(n) exp(x_e) E1(x_e) + S_n(T_e)], s_n = (n_n/n_p)* exp(-x_e).
+  !! Other elements: photoionisation of the ground state of each stage (outer shell,
+  !! Verner et al. 1996, atomic/verner_short.txt from CHIANTI) added to the
+  !! collisional ionisation; recombination is CHIANTI's (radiative + dielectronic).
+  !! Energy (feedback, rad_fb): radiative processes exchange energy with the radiation,
+  !!   Q = sum (absorbed - emitted power) per unit volume:
+  !!   hydrogen lines h nu_lu (n_l R_lu - n_u R_ul); photoionisation 4 pi int sigma J dnu
+  !!   per atom; recombination the emitted photon energy (Milne, exact for the Kramers
+  !!   cross-sections); elements: photoionisation 4 pi int sigma J dnu per ion,
+  !!   recombination chi + k T_e per recombination (an approximation: the kinetic
+  !!   energy carried away by the recombining electron is ~0.5-1 k T_e for radiative
+  !!   recombination and different for dielectronic recombination).
+  !!   Collisional processes exchange the potential energy with the thermal energy.
+  subroutine nei_rad_init
+    double precision::fosc(5,5),gaunt(5),blu,nu,Jl,sig,kT,S,SE,Tm,Eth
+    double precision,allocatable::Eg(:),sg(:),Jg(:),wk(:),f1(:),f2(:)
+    integer::a,b,n,m,e,st,ng,ngT,kk
+    integer::vn,u,ios
+    integer,allocatable::vz(:),vne(:)
+    double precision,allocatable::vp(:,:)
+    character(len=256)::line
+    double precision::rr(10)
+    rad_on=flag_rad.ge.2
+    rad_fb=rad_on .and. flag_nei_fb.ge.1
+    if(.not.rad_on) return
+    if(flag_rad.ge.3) then
+       print*,'NEI: flag_rad=3 (T_rad = T_neutral for Lyman) is not supported with flag_nei; use flag_rad=2'
+       stop
+    endif
+    if(rad_field.ge.2) call nei_read_spectrum
+    allocate(nei_Tc(ix,jx,kx)) ; nei_Tc=nei_T_floor
+    !! ---- hydrogen ----
+    h_Eb=[13.6d0,3.4d0,1.51d0,0.85d0,0.54d0]/13.6d0*2.18d-18
+    do n=1,5
+       h_g(n)=2.d0*dble(n)**2
+    enddo
+    fosc=0.d0
+    fosc(1,2)=4.1619672d-1 ; fosc(1,3)=7.9101563d-2 ; fosc(1,4)=2.8991029d-2 ; fosc(1,5)=1.3938344d-2
+    fosc(2,3)=6.4074704d-1 ; fosc(2,4)=1.1932114d-1 ; fosc(2,5)=4.4670295d-2
+    fosc(3,4)=8.4209639d-1 ; fosc(3,5)=1.5058408d-1 ; fosc(4,5)=1.0377363d0
+    gaunt=[0.7973d0,0.8858d0,0.9213d0,0.9408d0,0.9531d0]
+    allocate(h_lin(nh,nh),h_pabs(n_levels),h_c(n_levels),h_lnS(n_levels,rt_n),h_lnSE(n_levels,rt_n))
+    allocate(h_erec(ix,jx,kx,n_levels)) ; h_erec=0.d0
+    h_lin=0.d0
+    do a=1,n_levels
+       do b=a+1,n_levels
+          nu=(h_Eb(a)-h_Eb(b))/hplanck
+          blu=(4.d0*pi_c/hplanck/nu)*(pi_c*eV**2/(4.d0*pi_c*eps_0*m_elec*clight))*fosc(a,b)
+          Jl=rad_J(hplanck*nu)
+          h_lin(a,b)=blu*Jl
+          h_lin(b,a)=h_g(a)/h_g(b)*blu*(2.d0*hplanck*nu**3/clight**2+Jl)
+       enddo
+    enddo
+    rt_lnT0=log(nei_T_floor)
+    rt_dlnT=(log(tab_Tmax)-rt_lnT0)/dble(rt_n-1)
+    do n=1,n_levels
+       Eth=h_Eb(n)
+       nu=Eth/hplanck
+       sig=2.815d29*gaunt(n)/dble(n)**5/nu**3*1.d-4    !(Kramers, threshold [m^2])
+       h_c(n)=8.d0*pi_c*sig*nu**3/clight**2
+       call rad_grid(Eth,ng,Eg,Jg)
+       allocate(sg(ng),wk(ng),f1(ng),f2(ng))
+       sg=sig*(Eth/Eg)**3
+       f1=sg*Jg/Eg ; f2=sg*Jg
+       h_lin(n,nh)=4.d0*pi_c/hplanck*eint(ng,Eg,f1)
+       h_pabs(n)=4.d0*pi_c/hplanck*eint(ng,Eg,f2)
+       !! stimulated recombination: 4 pi int sigma J/(h nu) exp(-(E-E_th)/k T_e) dnu (and power)
+       do m=1,rt_n
+          Tm=exp(rt_lnT0+dble(m-1)*rt_dlnT)
+          kT=kboltz*Tm
+          ngT=ng
+          do kk=1,ng
+             wk(kk)=(Eg(kk)-Eth)/kT
+             if(wk(kk).gt.700.d0) then
+                ngT=max(kk,2)
+                exit
+             endif
+          enddo
+          wk(1:ngT)=exp(-wk(1:ngT))
+          S=4.d0*pi_c/hplanck*eint(ngT,Eg(1:ngT),f1(1:ngT)*wk(1:ngT))
+          SE=4.d0*pi_c/hplanck*eint(ngT,Eg(1:ngT),f2(1:ngT)*wk(1:ngT))
+          h_lnS(n,m)=log(max(S,1.d-300))
+          h_lnSE(n,m)=log(max(SE,1.d-300))
+       enddo
+       deallocate(Eg,Jg,sg,wk,f1,f2)
+    enddo
+    !! ---- other elements: Verner et al. (1996) ----
+    if(n_el.gt.0) then
+       allocate(el_gam(smax,n_el),el_pabs(smax,n_el)) ; el_gam=0.d0 ; el_pabs=0.d0
+       open(newunit=u,file='atomic/verner_short.txt',status='old',action='read',iostat=ios)
+       if(ios.ne.0) then
+          print*,'NEI: cannot open atomic/verner_short.txt'
+          stop
+       endif
+       allocate(vz(1000),vne(1000),vp(6,1000))
+       vn=0
+       do
+          read(u,'(a)',iostat=ios) line
+          if(ios.ne.0) exit
+          if(line(1:1).eq.'#' .or. len_trim(line).eq.0) cycle
+          read(line,*,iostat=ios) rr(1:10)
+          if(ios.ne.0) cycle
+          vn=vn+1
+          vz(vn)=nint(rr(1)) ; vne(vn)=nint(rr(2)) ; vp(:,vn)=rr(5:10)
+       enddo
+       close(u)
+       do e=1,n_el
+          do st=1,el_Z(e)
+             !! stage st has Z-st+1 electrons
+             m=0
+             do a=1,vn
+                if(vz(a).eq.el_Z(e) .and. vne(a).eq.el_Z(e)-st+1) m=a
+             enddo
+             if(m.eq.0) then
+                print*,'NEI: no Verner cross-section for ',el_sym(e),st
+                stop
+             endif
+             Eth=vp(1,m)*eV
+             call rad_grid(Eth,ng,Eg,Jg)
+             allocate(sg(ng),f1(ng))
+             do kk=1,ng
+                sg(kk)=verner_sigma(Eg(kk),vp(:,m))
+             enddo
+             f1=sg*Jg/Eg
+             el_gam(st,e)=4.d0*pi_c/hplanck*eint(ng,Eg,f1)
+             f1=sg*Jg
+             el_pabs(st,e)=4.d0*pi_c/hplanck*eint(ng,Eg,f1)
+             deallocate(Eg,Jg,sg,f1)
+          enddo
+       enddo
+       deallocate(vz,vne,vp)
+    endif
+    if(flag_mpi.eq.0 .or. my_rank.eq.0) then
+       if(rad_field.ge.2) then
+          print*,'NEI radiation: tabulated field ',trim(rad_spec_file),' x',rad_dil
+       else
+          print*,'NEI radiation: J = W*B_nu(T_rad), T_rad=',rad_temp,' W=',rad_dil
+       endif
+       if(rad_fb) then
+          print*,'NEI radiation: radiative energy exchange (heating/losses) on'
+       else
+          print*,'NEI radiation: rates only (passive tracers: no energy exchange)'
+       endif
+       do n=1,n_levels
+          print'(a,i2,a,es17.9e3,a,f8.3,a)',' NEI H level',n,': photoionisation',h_lin(n,nh),' s^-1, <h nu> =',&
+               h_pabs(n)/max(h_lin(n,nh),1.d-300)/eV,' eV'
+       enddo
+       do e=1,n_el
+          do st=1,el_Z(e)
+             print'(a,a3,i3,a,es17.9e3,a,f9.3,a)',' NEI ',el_sym(e),st,': photoionisation',el_gam(st,e),&
+                  ' s^-1, <h nu> =',el_pabs(st,e)/max(el_gam(st,e),1.d-300)/eV,' eV'
+          enddo
+       enddo
+    endif
+  end subroutine nei_rad_init
+
+  !! Read the tabulated field (rad_field=2): lines 'lambda[A] J_lambda[erg s^-1 cm^-2 sr^-1 A^-1]'
+  !! ('#' comments), any order of lambda; outside the table J=0. Interpolated log-log.
+  subroutine nei_read_spectrum
+    double precision,allocatable::lam(:),jl(:)
+    double precision::v(2),t1,t2
+    character(len=512)::line
+    integer::u,ios,n,a,b
+    if(len_trim(rad_spec_file).eq.0 .or. trim(rad_spec_file).eq.'none') then
+       print*,'NEI: rad_field=2 needs rad_spec_file'
+       stop
+    endif
+    open(newunit=u,file=trim(rad_spec_file),status='old',action='read',iostat=ios)
+    if(ios.ne.0) then
+       print*,'NEI: cannot open rad_spec_file ',trim(rad_spec_file)
+       stop
+    endif
+    n=0
+    do
+       read(u,'(a)',iostat=ios) line
+       if(ios.ne.0) exit
+       if(line(1:1).eq.'#' .or. len_trim(line).eq.0) cycle
+       n=n+1
+    enddo
+    allocate(lam(n),jl(n),spec_lnE(n),spec_lnJ(n))
+    rewind(u)
+    n=0
+    do
+       read(u,'(a)',iostat=ios) line
+       if(ios.ne.0) exit
+       if(line(1:1).eq.'#' .or. len_trim(line).eq.0) cycle
+       read(line,*) v
+       n=n+1
+       lam(n)=v(1) ; jl(n)=v(2)
+    enddo
+    close(u)
+    if(n.lt.2) then
+       print*,'NEI: rad_spec_file has fewer than 2 points'
+       stop
+    endif
+    spec_n=n
+    !! E = h c/lambda [J]; J_nu = J_lambda lambda^2/c, J_lambda [erg s^-1 cm^-2 sr^-1 A^-1] = 1e7 W m^-3 sr^-1
+    do a=1,n
+       spec_lnE(a)=log(hplanck*clight/(lam(a)*1.d-10))
+       spec_lnJ(a)=log(max(jl(a)*1.d7*(lam(a)*1.d-10)**2/clight,1.d-300))
+    enddo
+    !! sort by energy (insertion sort)
+    do a=2,n
+       t1=spec_lnE(a) ; t2=spec_lnJ(a)
+       b=a-1
+       do while(b.ge.1)
+          if(spec_lnE(b).le.t1) exit
+          spec_lnE(b+1)=spec_lnE(b) ; spec_lnJ(b+1)=spec_lnJ(b)
+          b=b-1
+       enddo
+       spec_lnE(b+1)=t1 ; spec_lnJ(b+1)=t2
+    enddo
+    deallocate(lam,jl)
+  end subroutine nei_read_spectrum
+
+  !! Mean intensity J_nu [W m^-2 Hz^-1 sr^-1] at photon energy E [J]
+  double precision function rad_J(E)
+    double precision,intent(in)::E
+    double precision::x,w,lE
+    integer::lo,hi,mid
+    rad_J=0.d0
+    if(rad_field.le.1) then
+       x=E/(kboltz*rad_temp)
+       if(x.lt.700.d0) then
+          if(x.lt.1.d-5) then
+             rad_J=rad_dil*2.d0*E**3/(hplanck*clight)**2/(x*(1.d0+0.5d0*x))
+          else
+             rad_J=rad_dil*2.d0*E**3/(hplanck*clight)**2/(exp(x)-1.d0)
+          endif
+       endif
+    else
+       lE=log(E)
+       if(lE.lt.spec_lnE(1) .or. lE.gt.spec_lnE(spec_n)) return
+       lo=1 ; hi=spec_n
+       do while(hi-lo.gt.1)
+          mid=(lo+hi)/2
+          if(spec_lnE(mid).le.lE) then
+             lo=mid
+          else
+             hi=mid
+          endif
+       enddo
+       w=(lE-spec_lnE(lo))/max(spec_lnE(hi)-spec_lnE(lo),1.d-300)
+       rad_J=rad_dil*exp((1.d0-w)*spec_lnJ(lo)+w*spec_lnJ(hi))
+    endif
+  end function rad_J
+
+  !! Photon energy grid from the threshold Eth [J]: E_k = Eth exp((k-1) rad_dl) up to
+  !! rad_Emax, truncated where J is negligible; Jg = J(E_k)
+  subroutine rad_grid(Eth,ng,Eg,Jg)
+    double precision,intent(in)::Eth
+    integer,intent(out)::ng
+    double precision,allocatable,intent(out)::Eg(:),Jg(:)
+    double precision::jmax
+    integer::kk,nlast
+    ng=max(int(log(rad_Emax/Eth)/rad_dl)+1,2)
+    allocate(Eg(ng),Jg(ng))
+    do kk=1,ng
+       Eg(kk)=Eth*exp(dble(kk-1)*rad_dl)
+       Jg(kk)=rad_J(Eg(kk))
+    enddo
+    jmax=maxval(Jg*Eg)
+    nlast=2
+    do kk=ng,2,-1
+       if(Jg(kk)*Eg(kk).gt.1.d-30*jmax) then
+          nlast=min(kk+1,ng)
+          exit
+       endif
+    enddo
+    if(nlast.lt.ng) then
+       Eg=Eg(1:nlast) ; Jg=Jg(1:nlast)   !(reallocated on assignment)
+       ng=nlast
+    endif
+  end subroutine rad_grid
+
+  !! int f dx on the nodes x(1:n), with ln f linear in x on each interval (exact
+  !! for exponential tails); trapezoid where f is not positive
+  double precision function eint(n,x,f)
+    integer,intent(in)::n
+    double precision,intent(in)::x(n),f(n)
+    double precision::r,dx
+    integer::kk
+    eint=0.d0
+    do kk=1,n-1
+       dx=x(kk+1)-x(kk)
+       if(f(kk).gt.0.d0 .and. f(kk+1).gt.0.d0) then
+          r=log(f(kk+1)/f(kk))
+          if(abs(r).gt.1.d-6) then
+             eint=eint+dx*(f(kk+1)-f(kk))/r
+          else
+             eint=eint+0.5d0*dx*(f(kk)+f(kk+1))
+          endif
+       else
+          eint=eint+0.5d0*dx*(f(kk)+f(kk+1))
+       endif
+    enddo
+  end function eint
+
+  !! Verner et al. (1996) cross-section [m^2] at photon energy E [J];
+  !! p = Eth[eV], E0[eV], sigma0[Mb], ya, P, yw
+  double precision function verner_sigma(E,p)
+    double precision,intent(in)::E,p(6)
+    double precision::x
+    verner_sigma=0.d0
+    if(E.lt.p(1)*eV) return
+    x=E/(p(2)*eV)
+    verner_sigma=p(3)*1.d-22*((x-1.d0)**2+p(6)**2)*x**(0.5d0*p(5)-5.5d0)*(1.d0+sqrt(x/p(4)))**(-p(5))
+  end function verner_sigma
+
+  !! Hydrogen radiative rates [s^-1] into radrat (and the recombination power h_erec)
+  subroutine nei_h_radrates(Tphys,ne,act)
+    double precision,intent(in)::Tphys(ix,jx,kx),ne(ix,jx,kx)
+    logical,intent(in),optional::act(ix,jx,kx)
+    double precision::u,w,kT,fT,sahainv,xe,S,SE
+    integer::i,j,k,m,n
+    do k=1,kx; do j=1,jx; do i=1,ix
+       if(present(act)) then
+          if(.not.act(i,j,k)) cycle
+       endif
+       radrat(i,j,k,:,:)=h_lin
+       u=(log(min(max(Tphys(i,j,k),nei_T_floor),tab_Tmax))-rt_lnT0)/rt_dlnT
+       m=min(max(int(u)+1,1),rt_n-1)
+       w=u-dble(m-1)
+       kT=kboltz*Tphys(i,j,k)
+       !! (n_n/n_p)*_Saha exp(-x_e) = n_e g_n/(2 g_p) (h^2/(2 pi m_e k T_e))^(3/2), g_p=1
+       fT=ne(i,j,k)*0.5d0*(hplanck*hplanck/(2.d0*pi_c*m_elec*kT))**1.5d0
+       do n=1,n_levels
+          sahainv=fT*h_g(n)
+          xe=h_Eb(n)/kT
+          S=exp((1.d0-w)*h_lnS(n,m)+w*h_lnS(n,m+1))
+          radrat(i,j,k,nh,n)=sahainv*(h_c(n)*expint1_scaled(xe)+S)
+          SE=exp((1.d0-w)*h_lnSE(n,m)+w*h_lnSE(n,m+1))
+          !! spontaneous: 4 pi int sigma (2 h nu^3/c^2) exp(-(h nu - E_n)/k T) dnu = h_c k T
+          h_erec(i,j,k,n)=sahainv*(h_c(n)*kT+SE)
+       enddo
+    enddo; enddo; enddo
+  end subroutine nei_h_radrates
+
+  !! Radiative energy source Q (code units: energy density per code time) of the
+  !! state Zc of one cell with the current rates: absorbed - emitted power
+  double precision function cell_Q(i,j,k,Zc,rho)
+    integer,intent(in)::i,j,k
+    double precision,intent(in)::Zc(nz),rho
+    double precision::qs,qe
+    integer::a,b,e,o,s
+    qs=0.d0
+    do a=1,n_levels
+       do b=a+1,n_levels
+          qs=qs+(h_Eb(a)-h_Eb(b))*(Zc(a)*h_lin(a,b)-Zc(b)*h_lin(b,a))
+       enddo
+       qs=qs+Zc(a)*h_pabs(a)-Zc(nh)*h_erec(i,j,k,a)
+    enddo
+    do e=1,n_el
+       o=el_off(e)
+       qe=0.d0
+       do s=1,el_Z(e)
+          qe=qe+Zc(o+s-1)*el_pabs(s,e)-Zc(o+s)*el_rrec(i,j,k,s,e)*(el_chi(s,e)+kboltz*nei_Tc(i,j,k))
+       enddo
+       qs=qs+el_A(e)*qe
+    enddo
+    !! per H atom [W] -> code units: n_H = rho n0, energy unit n0 mfac gm k T0, time t0
+    cell_Q=rho*qs*nei_t0/(mfac*gm*kboltz*T0)
+  end function cell_Q
+
+  !! Q in all (active) cells for the state Z with the current rates
+  subroutine q_apply(Z,rho,Q,act)
+    double precision,intent(in)::Z(ix,jx,kx,nz),rho(ix,jx,kx)
+    double precision,intent(inout)::Q(ix,jx,kx)
+    logical,intent(in),optional::act(ix,jx,kx)
+    integer::i,j,k
+    do k=1,kx; do j=1,jx; do i=1,ix
+       if(present(act)) then
+          if(.not.act(i,j,k)) cycle
+       endif
+       Q(i,j,k)=cell_Q(i,j,k,Z(i,j,k,:),rho(i,j,k))
+    enddo; enddo; enddo
+  end subroutine q_apply
 
   !! Tabulate the hydrogen collisional rate coefficients (get_col_ion_coeff with
   !! n_e=1: rates per n_e, recombination per n_e^2) on a uniform ln T grid
@@ -553,7 +1001,7 @@ contains
     double precision,intent(out)::R(nh,nh)
     integer::a
     R=colrat(i,j,k,:,:)
-    if(flag_rad.ge.2) R=R+radrat(i,j,k,:,:)
+    if(rad_on) R=R+radrat(i,j,k,:,:)
     do a=1,nh
        R(a,a)=0.d0
     enddo
@@ -565,7 +1013,11 @@ contains
   subroutine cell_chain(i,j,k,e,n,up,dn)
     integer,intent(in)::i,j,k,e,n
     double precision,intent(out)::up(n),dn(n)
-    up(1:n-1)=el_rion(i,j,k,1:n-1,e)*nei_t0
+    if(rad_on) then
+       up(1:n-1)=(el_rion(i,j,k,1:n-1,e)+el_gam(1:n-1,e))*nei_t0
+    else
+       up(1:n-1)=el_rion(i,j,k,1:n-1,e)*nei_t0
+    endif
     up(n)=0.d0
     dn(1)=0.d0
     dn(2:n)=el_rrec(i,j,k,1:n-1,e)*nei_t0
@@ -668,10 +1120,11 @@ contains
   end subroutine rate_apply
 
   !! Rates for the state Z: n_e = q n_H and T from the thermal energy
-  !! eth = eth0 - rho*(epot(Z)-epot0) with feedback, eth = eth0 otherwise.
+  !! eth = eth0 - rho*(epot(Z)-epot0) + D with feedback (D: radiative energy
+  !! gained in the step, rad_fb), eth = eth0 otherwise.
   !! ok=.false. if the thermal energy would not stay positive.
-  subroutine state_rates(Z,rho,eth0,ep0,ok,act)
-    double precision,intent(in)::Z(ix,jx,kx,nz),rho(ix,jx,kx)
+  subroutine state_rates(Z,D,rho,eth0,ep0,ok,act)
+    double precision,intent(in)::Z(ix,jx,kx,nz),D(ix,jx,kx),rho(ix,jx,kx)
     double precision,intent(in)::eth0(ix,jx,kx),ep0(ix,jx,kx)
     logical,intent(out)::ok
     logical,intent(in),optional::act(ix,jx,kx)
@@ -681,6 +1134,7 @@ contains
     if(flag_nei_fb.ge.1) then
        call nei_epot(Z,ep)
        eth=eth0-rho*(ep-ep0)
+       if(rad_fb) eth=eth+D
        if(minval(eth).le.pr_lim/(gm-1.d0)) then
           ok=.false.
           return
@@ -692,36 +1146,46 @@ contains
     call nei_rates(Tphys,q*rho*n0,act)
   end subroutine state_rates
 
-  !! Implicit stage Z = rhs + hc*M(T(Z),n_e(Z)) Z, solved by (damped)
-  !! fixed-point iteration on the rates starting from Zguess.
+  !! Implicit stage Z = rhs + hc*M(T(Z),n_e(Z)) Z (and with rad_fb the
+  !! radiative energy D = rhsD + hc*Q(Z,T)), solved by (damped) fixed-point
+  !! iteration on the rates starting from Zguess, Dguess.
   !! single=.true.: one pass with the rates at Zguess (linearly implicit).
   !! rates_ready (optional): the rates at Zguess are already set.
-  subroutine implicit_stage(hc,rhs,Zguess,rho,eth0,ep0,single,Z,ok,rates_ready)
+  subroutine implicit_stage(hc,rhs,rhsD,Zguess,Dguess,rho,eth0,ep0,single,Z,D,ok,rates_ready)
     double precision,intent(in)::hc,rhs(ix,jx,kx,nz),Zguess(ix,jx,kx,nz)
+    double precision,intent(in)::rhsD(ix,jx,kx),Dguess(ix,jx,kx)
     double precision,intent(in)::rho(ix,jx,kx),eth0(ix,jx,kx),ep0(ix,jx,kx)
     logical,intent(in)::single
     logical,intent(in),optional::rates_ready
-    double precision,intent(out)::Z(ix,jx,kx,nz)
+    double precision,intent(out)::Z(ix,jx,kx,nz),D(ix,jx,kx)
     logical,intent(out)::ok
-    double precision::Znew(ix,jx,kx,nz),change(ix,jx,kx),w
+    double precision::Znew(ix,jx,kx,nz),Dnew(ix,jx,kx),Qn(ix,jx,kx),change(ix,jx,kx),w
     logical::act(ix,jx,kx)
     integer::it,n
     !! Converged cells drop out of the iteration (act=.false.); with the
     !! direct rate evaluation the rates are still computed on the whole grid.
     Z=Zguess
     Znew=Zguess
+    D=Dguess
+    Dnew=Dguess
+    Qn=0.d0
     act=.true.
     do it=1,fb_itmax
        ok=.true.
        if(it.gt.1 .or. .not.present(rates_ready)) then
-          call state_rates(Z,rho,eth0,ep0,ok,act)
+          call state_rates(Z,D,rho,eth0,ep0,ok,act)
        else if(.not.rates_ready) then
-          call state_rates(Z,rho,eth0,ep0,ok,act)
+          call state_rates(Z,D,rho,eth0,ep0,ok,act)
        endif
        if(.not.ok) return
        call lin_stage(hc,rhs,Znew,act)
+       if(rad_fb) then
+          call q_apply(Znew,rho,Qn,act)
+          where(act) Dnew=rhsD+hc*Qn
+       endif
        if(single) then
           Z=Znew
+          D=Dnew
           return
        endif
        change=0.d0
@@ -733,6 +1197,10 @@ contains
        do n=1,nz
           where(act) Z(:,:,:,n)=(1.d0-w)*Z(:,:,:,n)+w*Znew(:,:,:,n)
        enddo
+       if(rad_fb) then
+          where(act) change=max(change,abs(Dnew-D)/eth0)
+          where(act) D=(1.d0-w)*D+w*Dnew
+       endif
        act=act .and. (change.ge.fb_tol)
        if(.not.any(act)) return
     enddo
@@ -786,7 +1254,8 @@ contains
   !!    Z1 = [Z* - (1-g)^2 Z0]/(g(2-g)) + h (1-g)/(2-g) f(Z1)
   !!  f(Z) = M(T(Z),n_e(Z)) Z. Both keep the element sums = 1. With feedback the
   !!  thermal energy changes by -rho*(epot(Z1)-epot(Z0)), conserving the total
-  !!  energy.
+  !!  energy; with radiation (rad_fb) the thermal + potential energy also gains
+  !!  D1 = int Q dt, integrated with the same scheme (D(0)=0, dD/dt = Q(Z,T)).
   subroutine nei_step(U,h,ok)
     double precision,intent(inout)::U(ix,jx,kx,nvar_m)
     double precision,intent(in)::h
@@ -794,32 +1263,40 @@ contains
     double precision::Z0(ix,jx,kx,nz),Zs(ix,jx,kx,nz),Z1(ix,jx,kx,nz)
     double precision::rhs(ix,jx,kx,nz),F0(ix,jx,kx,nz)
     double precision::eth0(ix,jx,kx),ep0(ix,jx,kx),ep(ix,jx,kx),rho(ix,jx,kx),g
+    double precision::D0(ix,jx,kx),Ds(ix,jx,kx),D1(ix,jx,kx),rhsD(ix,jx,kx),Q0(ix,jx,kx)
     rho=U(:,:,:,1)
     call nei_get_X(U,Z0)
     call nei_eth(U,eth0)
     call nei_epot(Z0,ep0)
+    D0=0.d0 ; D1=0.d0
     if(nei_order.le.1) then
-       call implicit_stage(h,Z0,Z0,rho,eth0,ep0,flag_nei_fb.le.0,Z1,ok)
+       call implicit_stage(h,Z0,D0,Z0,D0,rho,eth0,ep0,flag_nei_fb.le.0,Z1,D1,ok)
        if(.not.ok) return
     else
        g=2.d0-sqrt(2.d0)
-       call state_rates(Z0,rho,eth0,ep0,ok)
+       call state_rates(Z0,D0,rho,eth0,ep0,ok)
        if(.not.ok) return
        call rate_apply(Z0,F0)
        rhs=Z0+0.5d0*g*h*F0
-       call implicit_stage(0.5d0*g*h,rhs,Z0,rho,eth0,ep0,.false.,Zs,ok,rates_ready=.true.)
+       Q0=0.d0
+       if(rad_fb) call q_apply(Z0,rho,Q0)
+       rhsD=0.5d0*g*h*Q0
+       call implicit_stage(0.5d0*g*h,rhs,rhsD,Z0,D0,rho,eth0,ep0,.false.,Zs,Ds,ok,rates_ready=.true.)
        if(.not.ok) return
        rhs=(Zs-(1.d0-g)**2*Z0)/(g*(2.d0-g))
-       call implicit_stage(h*(1.d0-g)/(2.d0-g),rhs,Zs,rho,eth0,ep0,.false.,Z1,ok)
+       rhsD=Ds/(g*(2.d0-g))
+       call implicit_stage(h*(1.d0-g)/(2.d0-g),rhs,rhsD,Zs,Ds,rho,eth0,ep0,.false.,Z1,D1,ok)
        if(.not.ok) return
     endif
     if(flag_nei_fb.ge.1) then
        call nei_epot(Z1,ep)
-       if(minval(eth0-rho*(ep-ep0)).le.pr_lim/(gm-1.d0)) then
+       if(.not.rad_fb) D1=0.d0
+       if(minval(eth0-rho*(ep-ep0)+D1).le.pr_lim/(gm-1.d0)) then
           ok=.false.
           return
        endif
        U(:,:,:,5)=U(:,:,:,5)-rho*(ep-ep0)
+       if(rad_fb) U(:,:,:,5)=U(:,:,:,5)+D1
     endif
     call nei_put_X(U,Z1)
   end subroutine nei_step

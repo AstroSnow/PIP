@@ -19,9 +19,21 @@ Fixed issues are in the git history; this file lists what is still open.
 
 ## NEI (NEI_rot.f90)
 
-- Radiative rates (`flag_rad>=2`) are the existing optically thin, fixed-T_rad
-  rates; the Lyman continuum optical thickness and the photo-heating/cooling
-  energy terms are not in the feedback yet. Deferred.
+- Radiation (`flag_rad=2`) is optically thin in a fixed external field
+  (`rad_field`: W*B_nu(T_rad) or a tabulated spectrum): no optical depth, so
+  the Lyman lines and continuum (optically thick in the chromosphere) and
+  Lyman-alpha cooling are overestimated there. `flag_rad=3` (T_rad = T for
+  Lyman) is not supported with NEI.
+- The radiative energy loss of the elements' recombination is chi + k T_e per
+  recombination (approximate; the kinetic energy carried by radiative
+  recombination is ~0.5-1 k T_e, and dielectronic recombination differs).
+  Possible refinement: CHIANTI radiative recombination losses (Mao et al. 2017,
+  `continuum/rrloss_mao_2017_pars.dat`) and dielectronic parameters.
+- Element photoionisation is from the ground state, outer shell only (Verner et
+  al. 1996 fits, `atomic/verner_short.txt`); no inner-shell (Auger) ionisation.
+- With fast, unresolved transients (initial state far from equilibrium) the
+  reaction step is L-stable but the observed time order drops below 2 until the
+  transient is resolved; resolved evolution converges at second order.
 - Rates are evaluated at T >= 1500 K (table limit of `expintcalc/colexp.dat`);
   above ~1e5 K the excitation rates between the upper levels use extrapolated
   table values.
@@ -43,9 +55,7 @@ Fixed issues are in the git history; this file lists what is still open.
   temperatures (He I x0.76 at 1e4 K, O I-VI -17% to +26%) and is known to
   diverge from the official IDL software (the CHIANTI developer's assessment);
   do not use it for the rate tables.
-- Elements other than hydrogen have collisional ionisation and recombination
-  only: no photoionisation (needed for Mg, Ca in the chromosphere) and no
-  charge exchange (O locks to H in the chromosphere).
+- No charge exchange for the elements (O locks to H in the chromosphere).
 
 ## Numerical schemes
 
