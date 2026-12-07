@@ -36,8 +36,8 @@ subroutine shock_tube_ion
   if(flag_IR .eq. 4) then
 if (my_rank.eq.0)       print*,'Calculating LTE excitation state'
       allocate(Nexcite(ix,jx,kx,6)) !Allocate the fractional array
-      Eion=[13.6,3.4,1.51,0.85,0.54,0.0] !in eV
-      Eion=Eion/13.6*2.18e-18 !Convert to joules (to be dimensionally correct)
+      Eion=[13.598433d0,3.399608d0,1.510937d0,0.849902d0,0.543937d0,0.0d0] !in eV (NIST; was 13.6/n**2 rounded)
+      Eion=Eion*1.602176634d-19 !Convert to joules (exact elementary charge; was 2.18e-18 J per 13.6 eV)
       Nexcite(:,:,:,6)=n0
       Nexcite(:,:,:,1)=(2.0/n0/2.d0*(2.0*pi*mehat*kbhat*T0/hhat/hhat*1.0e14)**(3.0/2.0)*exp(-Eion(1)/kboltz/T0))
       Nexcite(:,:,:,2)=(2.0/n0/8.d0*(2.0*pi*mehat*kbhat*T0/hhat/hhat*1.0e14)**(3.0/2.0)*exp(-Eion(2)/kboltz/T0))

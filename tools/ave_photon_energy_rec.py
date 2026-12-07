@@ -12,8 +12,8 @@ a diluted blackbody J = W B_nu(T_rad), as get_radrat_fixed:
 with x0 = I/kT, a_k = 1 + k T/T_rad.
 
 Layout as read by read_rad_cooling_hydrogen: T_elec = log10 T [K] (2001 points, 2 to 8; the old table: 3 to 6), n_elements, and p-n0 ...
-p-n5 for levels n = 1 ... 6 (p-n(n-1)), level energies as get_radrat_fixed (13.6, 3.4, 1.51, 0.85, 0.54 eV; n = 6:
-13.6/36). The previous table gave 0.05 eV for n = 1 at 1e4 K (kT = 0.86 eV), rising with n.
+p-n5 for levels n = 1 ... 6 (p-n(n-1)), level energies as get_radrat_fixed (NIST: 13.598433, 3.399608, 1.510937,
+0.849902, 0.543937 eV; n = 6: 13.598433/36). The previous table gave 0.05 eV for n = 1 at 1e4 K (kT = 0.86 eV), rising with n.
 
 usage: python3 tools/ave_photon_energy_rec.py [T_rad = 5777] [W = 1]   (writes ./ave_photon_energy_rec.hdf5)
 """
@@ -22,7 +22,7 @@ from scipy.special import exp1
 T_rad = float(sys.argv[1]) if len(sys.argv) > 1 else 5777.0
 W = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
 kB = 8.617333262e-5                       # eV/K
-E = [13.6, 3.4, 1.51, 0.85, 0.54, 13.6/36.0]
+E = [13.598433, 3.399608, 1.510937, 0.849902, 0.543937, 13.598433/36.0]   # NIST, as get_radrat_fixed
 
 def e1s(x):                               # e^x E1(x), stable for large x
     return np.exp(x)*exp1(x) if x < 600 else 1.0/x*(1 - 1/x + 2/x**2 - 6/x**3)

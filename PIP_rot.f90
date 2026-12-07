@@ -418,8 +418,8 @@ print*,Gm_rec_ref,my_RANK,T0,n0
     gweight(5)=50.d0 !4th level excitation
     gweight(6)=1.d0 !Ionised hydrogen
 !print*,Telec
-    Eion=[13.6d0,3.4d0,1.51d0,0.85d0,0.54d0,0.0d0] !in eV
-    Eion=Eion/13.6d0*2.18e-18 !Convert to joules (to be dimensionally correct)
+    Eion=[13.598433d0,3.399608d0,1.510937d0,0.849902d0,0.543937d0,0.0d0] !in eV (NIST; was 13.6/n**2 rounded)
+    Eion=Eion*1.602176634d-19 !Convert to joules (exact elementary charge; was 2.18e-18 J per 13.6 eV)
 
     rn(1)=0.45d0 !Equation 31
     rn(2)=1.94d0*2.d0**(-1.57d0) !Equation 32
@@ -721,8 +721,8 @@ endif
     !collisional and radiative rates have the same Saha-Boltzmann equilibrium), and
     !the transition frequencies [Hz] from them (lines l->u; index 6: edge of level n).
     !(They were vacuum wavelengths before; the frequencies change by at most 0.7%.)
-    E=[13.6d0,3.4d0,1.51d0,0.85d0,0.54d0,0.0d0]
-    E=E/13.6d0*2.18d-18
+    E=[13.598433d0,3.399608d0,1.510937d0,0.849902d0,0.543937d0,0.0d0] !NIST ionisation energies [eV], as get_col_ion_coeff
+    E=E*1.602176634d-19
     nuarr=0.d0
     do ii=1,5
        do jj=ii+1,5
@@ -1214,7 +1214,7 @@ enddo
   double precision::photo_ion_excess(6),T_e_local,dT_photon_cool_table
   integer:: i,j,k,ii,tab_loc
 
-Eev=[13.6,3.4,1.51,0.85,0.54,0.0]
+Eev=[13.598433d0,3.399608d0,1.510937d0,0.849902d0,0.543937d0,0.0d0] !NIST, as get_col_ion_coeff
 
 ieloss(:,:,:)=0.d0
 iegain(:,:,:)=0.d0
@@ -1289,7 +1289,8 @@ enddo
     !Photon energy transfer terms
     if (flag_photo_heating .eq. 1) then
         !if(abs(Trad-6000.0) .gt. 1.0) stop
-        photo_ion_excess=[14.08,3.84,1.91,1.20,0.85,0.00]-Eev !Based on Trad=5777K 
+        photo_ion_excess=[0.4813d0,0.4451d0,0.4016d0,0.3534d0,0.3079d0,0.0d0] !mean photon energy above threshold [eV], Trad = 5777 K, NIST energies
+        !(as the SAMS n-level model, photoionisation_excess_eV; was [14.08,3.84,1.91,1.20,0.85]-Eev with the rounded energies)
         !print*,photo_ion_excess(1:n_levels+1)
         
         !photo_heat(:,:,:)=0.d0
@@ -1621,8 +1622,8 @@ end subroutine read_rad_cooling_hydrogen
   double precision::Eion(6)
   integer::i
     !Ionisation energies
-    Eion=[13.6,3.4,1.51,0.85,0.54,0.0] !in eV
-    Eion=Eion/13.6*2.18e-18 !Convert to joules (to be dimensionally correct)
+    Eion=[13.598433d0,3.399608d0,1.510937d0,0.849902d0,0.543937d0,0.0d0] !in eV (NIST; was 13.6/n**2 rounded)
+    Eion=Eion*1.602176634d-19 !Convert to joules (exact elementary charge; was 2.18e-18 J per 13.6 eV)
     nstates(n_levels+1)=electron_n
     do i=1,n_levels
         !n_p/n_i = (2 g_p/g_i)/n_e (2 pi m_e k T/h^2)^(3/2) exp(-E_i/kT), g_p=1, g_i=2 i^2.
