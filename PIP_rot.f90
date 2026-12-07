@@ -2,7 +2,7 @@ module PIP_rot
   use globalvar,only:ix,jx,kx,ac,xi_n,gm_rec,gm_ion,nvar_h,nvar_m,&
        flag_pip_imp,gm,n_fraction,t_ir,col,x,y,z,beta,T0, n0,my_rank,flag_IR_type,flag_col,arb_heat,nout,flag_restart,Colrat,&
         Nexcite,n0,f_p_ini,f_p_p_ini,n0fac,Gm_rec_ref,expinttab,&
-        rad_temp,flag_rad,gm_ion_rad,gm_rec_rad,radrat,ion_pot,radexpinttab,flag_sch,&
+        rad_temp,rad_dil,flag_rad,gm_ion_rad,gm_rec_rad,radrat,ion_pot,radexpinttab,flag_sch,&
         s_order,ndim,n_levels,nexcite0,flag_photo_heating,heat_photon,cool_photon,rad_cooling_h
   use scheme_rot,only:get_Te_HD,get_Te_MHD,cq2pv_HD,cq2pv_MHD,get_vel_diff,derivative
   use parameters,only:T_r_p,deg1,deg2,pi
@@ -654,23 +654,37 @@ endif
   end subroutine get_col_ion_coeff  
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine get_radrat_fixed(Trad,Telec,Tneut,nelec,Gm_ion_rad,Gm_rec_rad,get_ref_vals,rate_subset)
-!use the fixed ratiative rates from Sollum 2003 thesis
+!Optically thin radiative rates of the n-level hydrogen atom in the radiation field
+!J_nu = W*B_nu(T_rad) (W = rad_dil; flag_rad=3: T_rad = T_neutral for the Lyman
+!transitions, a crude approximation of optically thick Lyman lines/continuum).
+! - bound-bound: R_lu = W*B_lu*B_nu(T_rad), R_ul = A_ul*(1 + W/(exp(h nu/k T_rad)-1)),
+!   oscillator strengths from Goldwire (1968); level energies as in get_col_ion_coeff;
+! - photoionisation from level n: R_nc = 4 pi int sigma_n J_nu/(h nu) dnu
+!   = 8 pi W sigma_n nu_n^3/c^2 sum_k E1(k x_r), x_r = h nu_n/(k T_rad),
+!   with Kramers cross-sections sigma_n(nu) = 2.815e29 g_n/(n^5 nu^3) cm^2
+!   (sigma propto nu^-3) and threshold bound-free Gaunt factors g_n
+!   (sigma_1 = 6.30e-18 cm^2 at threshold, as Verner et al. 1996);
+! - radiative recombination per proton to level n (Milne relation, spontaneous
+!   and stimulated): R_cn = (n_n/n_p)_Saha(T_e) 8 pi sigma_n nu_n^3/c^2
+!   [E1(x_e) + W sum_k E1(x_e + k x_r)], x_e = h nu_n/(k T_e).
+!(Before: the cross-section was multiplied by the statistical weight 2n^2 instead of
+!the Gaunt factor and used in cm^2 in SI expressions, so photoionisation and
+!radiative recombination were 1e4*2n^2 too fast; the stimulated recombination used a
+!table for T_rad = 5000 K; no dilution; continuum index fixed at 6 for flag_rad=2.)
     double precision,intent(in)::Trad,Telec(ix,jx,kx),Tneut(ix,jx,kx),nelec(ix,jx,kx)
     double precision,intent(out)::Gm_ion_rad(ix,jx,kx),Gm_rec_rad(ix,jx,kx)
     integer,intent(in),optional::rate_subset
     logical,intent(in),optional::get_ref_vals
-    double precision::nuarr(6,6),fosc(6,6),gfac(6),E(6),dneut(6),Tradarr(ix,jx,kx)
-    double precision::nu0,sol,oldsol,s1c,alp0,diff,exf,sahasol,Tradtemp
-    double precision::dntot
-    integer::i,j,k,ii,jj,iii
+    double precision::nuarr(6,6),fosc(6,6),gfac(6),E(6),gaunt(5),Tradarr(ix,jx,kx)
+    double precision::sig,Tr,xr,xe,s_ion,s_rec,sahainv,blu,x
+    integer::i,j,k,ii,jj,nl
     integer::i_extent,j_extent,k_extent
-    double precision,parameter::h=6.62607004e-34 !Planck's constant in m2 kg s^-1
-    double precision,parameter::cli=299792458.d0 !Speed of light in m/s
-    double precision,parameter::ech=-1.6e-19 !Charge of electron in coulomb.
-    double precision,parameter::eps0=8.8541878128e-12 !Vacuum permittivity [F m^-1]
-    double precision,parameter::melec=9.10938356e-31 !Electron mass [kg]
-    double precision,parameter::kboltz=1.38064852e-23 !Boltzmann Constant [m^2 kg s^-2 K^-1]
-    integer::nmaxloc
+    double precision,parameter::h=6.62607015d-34 !Planck's constant [J s]
+    double precision,parameter::cli=299792458.d0 !Speed of light [m/s]
+    double precision,parameter::ech=1.602176634d-19 !elementary charge [C]
+    double precision,parameter::eps0=8.8541878128d-12 !Vacuum permittivity [F m^-1]
+    double precision,parameter::melec=9.1093837015d-31 !Electron mass [kg]
+    double precision,parameter::kboltz=1.380649d-23 !Boltzmann Constant [J/K]
 
     if (present(rate_subset)) then
         i_extent=1
@@ -681,46 +695,37 @@ endif
         j_extent=jx
         k_extent=kx
     endif
+    nl=n_levels+1
 
-    !Oscilator strengths
-    !From table 1 in Goldwire 1968
+    !Oscillator strengths, from table 1 in Goldwire 1968
     !http://articles.adsabs.harvard.edu//full/1968ApJS...17..445G/0000450.000.html
-    fosc(:,:)=0.0
-    fosc(1,2)=4.1619672e-1
-    fosc(1,3)=7.9101563e-2
-    fosc(1,4)=2.8991029e-2
-    fosc(1,5)=1.3938344e-2
-    fosc(2,3)=6.4074704e-1
-    fosc(2,4)=1.1932114e-1
-    fosc(2,5)=4.4670295e-2
-    fosc(3,4)=8.4209639e-1
-    fosc(3,5)=1.5058408e-1
-    fosc(4,5)=1.0377363e0
-!print*,Telec
-    !Transition frequenices [Hz]
-    !Lyman series
-    nuarr(1,2)=cli/121.57e-9
-    nuarr(1,3)=cli/102.57e-9
-    nuarr(1,4)=cli/97.254e-9
-    nuarr(1,5)=cli/94.973e-9
-    nuarr(1,6)=cli/91.175e-9 !Continuum
-    !Balmer series
-    nuarr(2,3)=cli/656.3e-9
-    nuarr(2,4)=cli/486.1e-9
-    nuarr(2,5)=cli/434.0e-9
-    nuarr(2,6)=cli/364.6e-9 !Continuum
-    !Pachen series
-    nuarr(3,4)=cli/1875.0e-9
-    nuarr(3,5)=cli/1282.0e-9
-    nuarr(3,6)=cli/820.4e-9 !Continuum
-    !Brackett series
-    nuarr(4,5)=cli/4051.0e-9
-    nuarr(4,6)=cli/1458.0e-9 !Continuum
-    !Pfund series
-    nuarr(5,6)=cli/2279.0e-9 !Continuum
-    nu0=nuarr(1,6)
+    fosc(:,:)=0.0d0
+    fosc(1,2)=4.1619672d-1
+    fosc(1,3)=7.9101563d-2
+    fosc(1,4)=2.8991029d-2
+    fosc(1,5)=1.3938344d-2
+    fosc(2,3)=6.4074704d-1
+    fosc(2,4)=1.1932114d-1
+    fosc(2,5)=4.4670295d-2
+    fosc(3,4)=8.4209639d-1
+    fosc(3,5)=1.5058408d-1
+    fosc(4,5)=1.0377363d0
 
-    !Gaunt factors
+    !Level energies [J] below the continuum, the same as in get_col_ion_coeff (so that
+    !collisional and radiative rates have the same Saha-Boltzmann equilibrium), and
+    !the transition frequencies [Hz] from them (lines l->u; index 6: edge of level n).
+    !(They were vacuum wavelengths before; the frequencies change by at most 0.7%.)
+    E=[13.6d0,3.4d0,1.51d0,0.85d0,0.54d0,0.0d0]
+    E=E/13.6d0*2.18d-18
+    nuarr=0.d0
+    do ii=1,5
+       do jj=ii+1,5
+          nuarr(ii,jj)=(E(ii)-E(jj))/h
+       enddo
+       nuarr(ii,6)=E(ii)/h
+    enddo
+
+    !Statistical weights
     gfac(1)=2.d0*1.d0**2 !ground state
     gfac(2)=2.d0*2.d0**2 !1st level excitation
     gfac(3)=2.d0*3.d0**2 !2nd level excitation
@@ -728,206 +733,118 @@ endif
     gfac(5)=2.d0*5.d0**2 !4th level excitation
     gfac(6)=1.d0 !Ionised hydrogen
 
-
-	!Set the radiative temperature array
-	!Tradarr(:,:)=Trad
-	!Trad(1,:)=
-
-    !Reverse engineered cross section at level 1
-    !s1c=2.815e29*1.0**4/1.0**5/nuarr(1,6)**3*gfac(1) !Equation 3.4 in Sollum
-    !alp0=s1c*((nu0/nuarr(1,6))**(-3)) !in cm^2
-    !alp0=alp0*1.0e-4 !in m^2
-
-    E=[13.6,3.4,1.51,0.85,0.54,0.0] !in eV
-    E=E*1.6022e-19 !Convert to joules (to be dimensionally correct)
+    !Bound-free Gaunt factors at the threshold of level n (hydrogenic; Karzas & Latter 1961)
+    gaunt=[0.7973d0,0.8858d0,0.9213d0,0.9408d0,0.9531d0]
 
     radrat(:,:,:,:,:)=0.d0
-    !Excitation states
-        do ii=1,n_levels
-        	Tradarr(:,:,:)=Trad
-        	if ((flag_rad .eq. 3) .and. (ii.eq. 1)) Tradarr(:,:,:)=Tneut !Some appoximation of optically thick Lyman
-            do jj=ii+1,n_levels
-                !SI line cross-section pi e^2 f/(4 pi eps0 m_e c) (pi e^2 f/(m_e c) is the CGS form: 1e10 too small in SI)
-                radrat(:,:,:,ii,jj)=(4.d0*pi/h/nuarr(ii,jj))*(pi*ech**2/(4.d0*pi*eps0*melec*cli))*fosc(ii,jj)&
-                    *(2.d0*h*nuarr(ii,jj)**3/cli/cli)/(dexp(h*nuarr(ii,jj)/kboltz/Tradarr(:,:,:))-1.d0)
-            enddo
-        enddo
-    !DeExcitation rates (eq 3.3 in Sollum)
-        do jj=2,n_levels
-            do ii=jj-1,1,-1
-                Tradarr(:,:,:)=Trad
-        	    if ((flag_rad .eq. 3) .and. (ii.eq. 1)) Tradarr(:,:,:)=Tneut !Some appoximation of optically thick Lyman
-                radrat(:,:,:,jj,ii)=radrat(:,:,:,ii,jj)*gfac(ii)/gfac(jj)*exp(h*nuarr(ii,jj)/kboltz/Tradarr(:,:,:))
-            enddo
-        enddo
-
+    !Bound-bound
     do ii=1,n_levels
-    
-    	if (flag_rad .eq. 2) then
-    	!Optically thin for all transitions
-    		!print*,'NOT DONE YET'
-			!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-			!Ionisation rates (Sollum eq 3.5)
-
-			!Evaluate the integral
-!			Old slow form
-!			sol=0.d0
-!			oldsol=sol
-!			diff=1.d0
-!			iii=1
-!			do while (diff .GT. 0.0001)
-!			    oldsol=sol
-!			    call expintruttonn1(dble(iii)*h*nuarr(ii,6)/kboltz/Trad,exf)
-!			    sol=sol+exf
-!			    diff=abs((sol-oldsol)/sol)
-!			    iii=iii+1
-!			enddo
-
-			!use the table
-			call ionexpfitinterp2(1,h*nuarr(ii,6)/kboltz/Trad,0,sol,1)
-
-
-			alp0=2.815e29*1.0d0**4/dble(ii)**5/nuarr(ii,6)**3*gfac(ii) !NOT SURE ABOUT THIS, NEED TO CHECK
-			radrat(:,:,:,ii,6)=8.d0*pi*alp0*(1.d0*nuarr(ii,6))**3/cli/cli*sol
-			
-			!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!		
-			!Recombination rates  
-			do i=1,i_extent;do j=1,j_extent;do k=1,k_extent  
-
-				!Old slow routines
-!				sol=0.d0
-!				call expintruttonn1(h*nuarr(ii,6)/kboltz/Trad,sol)
-!				oldsol=sol
-!				diff=1.0d0
-!				iii=1
-!				do while (diff .GT. 0.0001)
-!					oldsol=sol
-!					call expintruttonn1(dble(iii)*h*nuarr(ii,6)/kboltz/Trad+h*nuarr(ii,6)/kboltz/Telec(i,j,k),exf)
-!					sol=sol+exf
-!					diff=abs((sol-oldsol)/sol)
-!					iii=iii+1
-!				enddo
-
-				!call ionexpfitinterp2(3,h*nuarr(ii,6)/kboltz/Trad+h*nuarr(ii,6)/kboltz/Telec(i,j,k),2,sol,1)
-                      		call ionexpfitinterp2(3,h/kboltz/Telec(i,j,k),1+ii,sol,1)
-
-				sahasol=(2.d0/nelec(i,j,k)*gfac(6)/gfac(ii)*(2.d0*pi*melec*kboltz*Telec(i,j,k)/h/h)**(3.d0/2.d0)*&
-					    dexp(-E(ii)/kboltz/Telec(i,j,k)))
-				alp0=2.815e29/dble(ii)**5/nuarr(ii,6)**3*gfac(ii) !NOT SURE ABOUT THIS, NEED TO CHECK
-				radrat(i,j,k,n_levels+1,ii)=8.d0*pi*alp0*(1.d0*nuarr(ii,6))**3/cli/cli*sol/sahasol
-			enddo;enddo;enddo
-    	endif
-    	
-    	if (flag_rad .eq. 3) then
-		!Some appoximation of optically thick Lyman tranistions    	
-			do i=1,i_extent;do j=1,j_extent;do k=1,k_extent
-				Tradtemp=Trad
-				if (ii.eq. 1) Tradtemp=Tneut(i,j,k)
-				
-				!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-				!Ionisation rates (Sollum eq 3.5)
-
-				!Old slow routines
-!				!Evaluate the integral
-!				sol=0.d0
-!				oldsol=sol
-!				diff=1.d0
-!				iii=1
-!				do while (diff .GT. 0.0001)
-!				    oldsol=sol
-!				    call expintruttonn1(dble(iii)*h*nuarr(ii,6)/kboltz/Tradarr(i,j,k),exf)
-!				    sol=sol+exf
-!				    diff=abs((sol-oldsol)/sol)
-!				    iii=iii+1
-!				enddo
-				call ionexpfitinterp2(1,h*nuarr(ii,6)/kboltz/Tradtemp,0,sol,1)
-
-				alp0=2.815e29*1.0d0**4/dble(ii)**5/nuarr(ii,6)**3*gfac(ii) !NOT SURE ABOUT THIS, NEED TO CHECK
-				radrat(i,j,k,ii,n_levels+1)=8.d0*pi*alp0*(1.d0*nuarr(ii,6))**3/cli/cli*sol
-				
-				!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!		
-				!Recombination rates    
-				!old slow routine
-!				sol=0.d0
-!				call expintruttonn1(h*nuarr(ii,6)/kboltz/Telec(i,j,k),sol)
-!				oldsol=sol
-!				diff=1.0d0
-!				iii=1
-!				do while (diff .GT. 0.0001)
-!				    oldsol=sol
-!				    call expintruttonn1(dble(iii)*h*nuarr(ii,6)/kboltz/Trad+h*nuarr(ii,6)/kboltz/Telec(i,j,k),exf)
-!				    sol=sol+exf
-!				    diff=abs((sol-oldsol)/sol)
-!				    iii=iii+1
-!				enddo
-
-!print*,'old routines',ii,h/kboltz/Telec(i,j,k),sol!,Telec(i,j,k)
-
-!				call ionexpfitinterp2(3,h*nuarr(ii,6)/kboltz/Tradtemp+h*nuarr(ii,6)/kboltz/Telec(i,j,k),2,sol,1)
-				call ionexpfitinterp2(3,h/kboltz/Telec(i,j,k),1+ii,sol,1)
-
-!print*,'new routines',ii,h/kboltz/Telec(i,j,k),sol
-
-!stop
-
-				sahasol=(2.d0/nelec(i,j,k)*gfac(6)/gfac(ii)*(2.d0*pi*melec*kboltz*Telec(i,j,k)/h/h)**(3.d0/2.d0)*&
-				        dexp(-E(ii)/kboltz/Telec(i,j,k)))
-				alp0=2.815e29/dble(ii)**5/nuarr(ii,6)**3*gfac(ii) !NOT SURE ABOUT THIS, NEED TO CHECK
-				radrat(i,j,k,n_levels+1,ii)=8.d0*pi*alp0*(1.d0*nuarr(ii,6))**3/cli/cli*sol/sahasol
-				
-			 enddo;enddo;enddo
-		endif
+       do jj=ii+1,n_levels
+          Tradarr(:,:,:)=Trad
+          if ((flag_rad .eq. 3) .and. (ii.eq. 1)) Tradarr(:,:,:)=Tneut !Some appoximation of optically thick Lyman
+          !B_lu = (4 pi/(h nu)) * (pi e^2/(4 pi eps0 m_e c)) f_lu (SI line cross-section)
+          blu=(4.d0*pi/h/nuarr(ii,jj))*(pi*ech**2/(4.d0*pi*eps0*melec*cli))*fosc(ii,jj)
+          do k=1,k_extent; do j=1,j_extent; do i=1,i_extent
+             x=h*nuarr(ii,jj)/kboltz/Tradarr(i,j,k)
+             !upward: W B_lu B_nu(T_rad)
+             radrat(i,j,k,ii,jj)=rad_dil*blu*(2.d0*h*nuarr(ii,jj)**3/cli/cli)/expm1_safe(x)
+             !downward: A_ul + W B_ul B_nu = (g_l/g_u) B_lu (2 h nu^3/c^2) (1 + W/(e^x-1))
+             radrat(i,j,k,jj,ii)=gfac(ii)/gfac(jj)*blu*(2.d0*h*nuarr(ii,jj)**3/cli/cli)*&
+                  (1.d0+rad_dil/expm1_safe(x))
+          enddo; enddo; enddo
+       enddo
     enddo
-!stop
-!MOVED ALL THIS INTO THE PREVIOUS DO LOOPS
-    !Recombination rates
- !   do ii=1,5
 
-  !      do k=1,kx;do j=1,jx; do i=1,ix
- !   	    Tradarr(i,j,k)=Trad
-!			if (ii.eq. 1) Tradarr(i,j,k)=Telec(i,j,k)
-!			!Evaluate the integral
-!		    !sol=0.d0
-!		    call expintruttonn1(h*nuarr(ii,6)/kboltz/Tradarr(i,j,k),sol)
-!		    oldsol=sol
-!		    diff=1.0d0
-!		    iii=1
-!		    do while (diff .GT. 0.0001)
-!		        oldsol=sol
-!		        call expintruttonn1(dble(iii)*h*nuarr(ii,6)/kboltz/Tradarr(i,j,k)+h*nuarr(ii,6)/kboltz/Telec(i,j,k),exf)
-!		        sol=sol+exf
-!		        diff=abs((sol-oldsol)/sol)
-!		        iii=iii+1
-!		    enddo
-!		    sahasol=(2.d0/nelec(i,j,k)*gfac(6)/gfac(ii)*(2.d0*pi*melec*kboltz*Telec(i,j,k)/h/h)**(3.d0/2.d0)*&
-!		            dexp(-E(ii)/kboltz/Telec(i,j,k)))
-!			alp0=2.815e29/dble(ii)**5/nuarr(ii,6)**3*gfac(ii) !NOT SURE ABOUT THIS, NEED TO CHECK
-!		    radrat(i,j,k,6,ii)=8.d0*pi*alp0*(1.d0*nuarr(ii,6))**3/cli/cli*sol/sahasol
-!		    print*,ii,8.d0*pi*alp0*(1.d0*nuarr(ii,6))**3,sahasol,gfac(6)/gfac(ii),dexp(-E(ii)/kboltz/Telec(i,j,k))
-!			print*,ii,sol,sahasol,alp0
-!        enddo;enddo;enddo
-!    enddo
-!print*,radrat(1,1,1,:,:)
+    !Bound-free
+    do ii=1,n_levels
+       !Kramers cross-section at threshold [m^2]
+       sig=2.815d29*gaunt(ii)/dble(ii)**5/nuarr(ii,6)**3*1.d-4
+       do k=1,k_extent; do j=1,j_extent; do i=1,i_extent
+          Tr=Trad
+          if ((flag_rad .eq. 3) .and. (ii.eq. 1)) Tr=Tneut(i,j,k) !Some appoximation of optically thick Lyman
+          xr=h*nuarr(ii,6)/kboltz/Tr
+          xe=h*nuarr(ii,6)/kboltz/Telec(i,j,k)
+          !photoionisation: 8 pi W sigma nu^3/c^2 sum_k E1(k x_r)
+          s_ion=0.d0 ; s_rec=0.d0
+          do jj=1,1000
+             s_ion=s_ion+expint1(dble(jj)*xr)
+             s_rec=s_rec+expint1(xe+dble(jj)*xr)
+             if(expint1(dble(jj)*xr).le.1.d-16*s_ion .and. expint1(xe+dble(jj)*xr).le.1.d-16*max(s_rec,1.d-300)) exit
+          enddo
+          radrat(i,j,k,ii,nl)=8.d0*pi*rad_dil*sig*nuarr(ii,6)**3/cli/cli*s_ion
+          !radiative recombination per proton: (n_n/n_p)_Saha * 8 pi sigma nu^3/c^2 [E1(x_e) + W sum E1(x_e + k x_r)]
+          !(n_n/n_p) = n_e g_n/(2 g_p) (h^2/(2 pi m k T_e))^(3/2) exp(E_n/k T_e), E_n = h nu_n = k T_e x_e,
+          !so the product with E1(x_e) is written with exp(x_e)*E1(x_e)
+          sahainv=nelec(i,j,k)*gfac(ii)/(2.d0*gfac(6))*(h*h/(2.d0*pi*melec*kboltz*Telec(i,j,k)))**1.5d0
+          radrat(i,j,k,nl,ii)=sahainv*8.d0*pi*sig*nuarr(ii,6)**3/cli/cli*&
+               (expint1_scaled(xe)+rad_dil*s_rec*exp(xe))
+       enddo; enddo; enddo
+    enddo
+
     Gm_ion_rad(:,:,:)=0.d0
     Gm_rec_rad(:,:,:)=0.d0
     do ii=1,n_levels
         if(present(get_ref_vals)) then
             Gm_ion_rad(:,:,:)=Gm_ion_rad(:,:,:)+max(Nexcite0(ii)*radrat(:,:,:,ii,n_levels+1),0.d0)
             Gm_rec_rad(:,:,:)=Gm_rec_rad(:,:,:)+max(Nexcite0(n_levels+1)*radrat(:,:,:,n_levels+1,ii),0.d0)
-        else 
+        else
             Gm_ion_rad(:,:,:)=Gm_ion_rad(:,:,:)+max(Nexcite(:,:,:,ii)*radrat(:,:,:,ii,n_levels+1),0.d0)
             Gm_rec_rad(:,:,:)=Gm_rec_rad(:,:,:)+max(Nexcite(:,:,:,n_levels+1)*radrat(:,:,:,n_levels+1,ii),0.d0)
         endif
     enddo
-
-!print*,gm_ion_rad(1,1,1),gm_rec_rad(1,1,1)
-!stop
-    !divide rates by total neutral/plasma density for consistency
-!    Gm_ion_rad(:,:,:)=Gm_ion_rad(:,:,:)/(Nexcite(:,:,:,1)+Nexcite(:,:,:,2)+Nexcite(:,:,:,3)&
-!                  +Nexcite(:,:,:,4)+Nexcite(:,:,:,5))        
-!    Gm_rec_rad(:,:,:)=Gm_rec_rad(:,:,:)/Nexcite(:,:,:,6)
-
   end subroutine get_radrat_fixed
+
+  !! exp(x)-1, avoiding overflow for large x
+  double precision function expm1_safe(x)
+    double precision,intent(in)::x
+    if(x.gt.700.d0) then
+       expm1_safe=huge(1.d0)
+    else if(x.lt.1.d-5) then
+       expm1_safe=x*(1.d0+0.5d0*x)
+    else
+       expm1_safe=exp(x)-1.d0
+    endif
+  end function expm1_safe
+
+  !! Exponential integral E1(x), x > 0 (series for x <= 1, continued fraction
+  !! (Lentz) for x > 1; relative accuracy ~1e-14)
+  double precision function expint1(x)
+    double precision,intent(in)::x
+    if(x.gt.700.d0) then
+       expint1=0.d0
+    else
+       expint1=expint1_scaled(x)*exp(-x)
+    endif
+  end function expint1
+
+  !! exp(x)*E1(x), x > 0
+  double precision function expint1_scaled(x)
+    double precision,intent(in)::x
+    double precision,parameter::euler=0.5772156649015329d0
+    double precision::s,term,b,c,d,hh,del,an
+    integer::kk
+    if(x.le.1.d0) then
+       s=0.d0 ; term=1.d0
+       do kk=1,200
+          term=-term*x/dble(kk)
+          s=s+term/dble(kk)
+          if(abs(term/dble(kk)).lt.1.d-17) exit
+       enddo
+       expint1_scaled=(-euler-log(x)-s)*exp(x)
+    else
+       b=x+1.d0 ; c=1.d0/1.d-300 ; d=1.d0/b ; hh=d
+       do kk=1,500
+          an=-dble(kk)*dble(kk)
+          b=b+2.d0
+          d=1.d0/(an*d+b)
+          c=b+an/c
+          del=c*d
+          hh=hh*del
+          if(abs(del-1.d0).lt.1.d-15) exit
+       enddo
+       expint1_scaled=hh
+    endif
+  end function expint1_scaled
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!  
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 

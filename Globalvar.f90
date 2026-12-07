@@ -65,6 +65,7 @@ use HDF5
 ! Radiative losses
   integer,save :: flag_rad,flag_photo_heating
   double precision,save :: rad_temp
+  double precision,save :: rad_dil=1.d0 !dilution factor W of the radiation field J = W*B_nu(rad_temp)
   double precision,allocatable,save::GM_rec_rad(:,:,:),Gm_ion_rad(:,:,:),radrat(:,:,:,:,:),rad_cooling_h(:,:)
 
 !for coordinate system
