@@ -11,7 +11,7 @@ a diluted blackbody J = W B_nu(T_rad), as get_radrat_fixed:
     energy ~ [kT e^-x0 - I E1(x0)] + W sum_{k>=1} [(kT/a_k) e^{-a_k x0} - I E1(a_k x0)],
 with x0 = I/kT, a_k = 1 + k T/T_rad.
 
-Layout as read by read_rad_cooling_hydrogen: T_elec = log10 T [K] (1001 points, 3 to 6), n_elements, and p-n0 ...
+Layout as read by read_rad_cooling_hydrogen: T_elec = log10 T [K] (2001 points, 2 to 8; the old table: 3 to 6), n_elements, and p-n0 ...
 p-n5 for levels n = 1 ... 6 (p-n(n-1)), level energies as get_radrat_fixed (13.6, 3.4, 1.51, 0.85, 0.54 eV; n = 6:
 13.6/36). The previous table gave 0.05 eV for n = 1 at 1e4 K (kT = 0.86 eV), rising with n.
 
@@ -36,7 +36,7 @@ def mean_energy(I, T):
         if dd < 1e-16*den: break
     return num/den
 
-logT = np.linspace(3.0, 6.0, 1001)
+logT = np.linspace(2.0, 8.0, 2001)
 with h5py.File('ave_photon_energy_rec.hdf5', 'w') as f:
     f['T_elec'] = logT
     f["n_elements"] = np.int64(len(logT))
