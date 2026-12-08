@@ -74,6 +74,9 @@ use HDF5
   integer,save :: hc_gen=0 !implicit conduction: 1 = general matrix builder also in 1D/2D (always in 3D)
   integer,save :: hc_order=2 !implicit conduction: 1 backward Euler after the step, 2 TR-BDF2 Strang-split
   double precision,save :: hc_sat=1.d0 !heat-flux saturation (Cowie & McKee 1977) factor phi, 0: off
+  !! sprec_nei: sheet half-width [L0], seed (0: single mode, 1: broadband noise), number of noise modes
+  double precision,save :: sp_width=0.1d0
+  integer,save :: sp_noise=0, sp_nmodes=64
   integer,save :: nei_eqmode=0 !NEI with feedback: 1 = equilibrium ionisation (reset to equilibrium every step)
   character*200,save :: cool_file='none' !NEI passive runs: radiative loss table (atomic/radloss_*.dat)
   integer,save :: nei_heat_eq=0 !NEI: 1 = fixed heating -Q(initial state) (flag_rad=2, flag_nei_fb=1)

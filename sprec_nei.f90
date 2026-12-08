@@ -10,19 +10,25 @@ subroutine sprec_nei
 !    (fully ionised EOS baseline) start at the same T_init, n_H and B with the pressure of
 !    the fully ionised gas (beta Nfull/N_eq).
 !  - NEI tracers in statistical equilibrium at T_init.
-!  - seed: delta A_z = eps cos(2 pi x/20) [exp(-((y-5)/0.5)^2) - exp(-((y+5)/0.5)^2)],
-!    eps = debug_parameter (1e-3 if <= 0): delta B = curl(delta A_z e_z), div B = 0.
+!  - seed: delta A_z = eps [f_a(x) exp(-((y-5)/s)^2) - f_b(x) exp(-((y+5)/s)^2)], s = max(0.5, 5w),
+!    eps = debug_parameter (1e-3 if <= 0), delta B = curl(delta A_z e_z) (div B = 0):
+!    sp_noise=0: f_a = f_b = cos(2 pi x/20);
+!    sp_noise=1: broadband noise, f = sum_{m=1..M} cos(2 pi m x/20 + phi_m)/sqrt(M) (flat
+!    spectrum, M = sp_nmodes), random phases phi_m different for the two sheets, from a
+!    fixed pseudo-random sequence (the same on every MPI layout).
+!  - sheet half-width w = sp_width (default 0.1, as SPrec).
 ! Resistivity from the settings (flag_resi, eta_0).
 !====================================================================
   use parameters,only:pi
   use globalvar,only:ix,jx,kx,U_m,flag_bnd,dtout,tend,x,y,beta,debug_parameter,gm,&
-       flag_mhd,flag_pip,flag_nei,flag_nei_fb,nei_ic_set,ndim,flag_mpi,my_rank
+       flag_mhd,flag_pip,flag_nei,flag_nei_fb,nei_ic_set,ndim,flag_mpi,my_rank,sp_width,sp_noise,sp_nmodes
   use model_rot, only:set_coordinate,setcq
   use NEI_rot, only:nei_set_equilibrium_T,nei_T_fullion,nei_p_fullion,nei_p_factor
   implicit none
   double precision :: ro_m(ix,jx,kx),vx_m(ix,jx,kx),vy_m(ix,jx,kx),vz_m(ix,jx,kx),P_m(ix,jx,kx)
   double precision :: B_x(ix,jx,kx),B_y(ix,jx,kx),B_z(ix,jx,kx)
   double precision :: ro_h(ix,jx,kx),vx_h(ix,jx,kx),vy_h(ix,jx,kx),vz_h(ix,jx,kx),P_h(ix,jx,kx)
+  double precision :: fa,dfa,fb,dfb
   double precision :: Tinit(ix,jx,kx),Tfull(ix,jx,kx),Tnew(ix,jx,kx),f(ix,jx,kx),start(3),end(3),B0,w,yl,eps,lx,sa,ga,gb,ya,yb
   integer :: i,j,n
   if(flag_mhd.ne.1 .or. flag_pip.ne.0 .or. flag_nei.lt.1 .or. ndim.ne.2) then
@@ -36,7 +42,7 @@ subroutine sprec_nei
   do n=1,6
      if(flag_bnd(n).eq.-1) flag_bnd(n)=1
   enddo
-  B0=1.d0 ; w=0.1d0 ; yl=5.d0 ; lx=20.d0 ; sa=0.5d0
+  B0=1.d0 ; w=sp_width ; yl=5.d0 ; lx=20.d0 ; sa=max(0.5d0,5.d0*w)
   eps=debug_parameter
   if(eps.le.0.d0) eps=1.d-3
   ro_m=1.d0 ; vx_m=0.d0 ; vy_m=0.d0 ; vz_m=0.d0
@@ -44,11 +50,12 @@ subroutine sprec_nei
   do j=1,jx; do i=1,ix
      B_x(i,j,:)=B0+B0*tanh((y(j)-yl)/w)-B0*tanh((y(j)+yl)/w)
      B_z(i,j,:)=B0/cosh((y(j)-yl)/w)-B0/cosh((y(j)+yl)/w)
-     !! seed: delta B_x = d(dA)/dy, delta B_y = -d(dA)/dx
+     !! seed: delta A_z = f_a(x) g_a(y) - f_b(x) g_b(y); delta B_x = d(dA)/dy, delta B_y = -d(dA)/dx
      ya=(y(j)-yl)/sa ; yb=(y(j)+yl)/sa
      ga=exp(-ya*ya) ; gb=exp(-yb*yb)
-     B_x(i,j,:)=B_x(i,j,:)+eps*cos(2.d0*pi*x(i)/lx)*(-2.d0*ya/sa*ga+2.d0*yb/sa*gb)
-     B_y(i,j,:)=eps*2.d0*pi/lx*sin(2.d0*pi*x(i)/lx)*(ga-gb)
+     call seed_f(x(i),fa,dfa,fb,dfb)
+     B_x(i,j,:)=B_x(i,j,:)+eps*(-2.d0*ya/sa*ga*fa+2.d0*yb/sa*gb*fb)
+     B_y(i,j,:)=-eps*(dfa*ga-dfb*gb)
   enddo; enddo
   !! temperature: passive runs, the fully ionised gas at p = beta/2; feedback runs,
   !! T_init with p = beta/2 for the equilibrium particle number at T_init (beta of the
@@ -76,4 +83,40 @@ subroutine sprec_nei
   if(flag_mpi.eq.0 .or. my_rank.eq.0) print'(a,es11.4,a,es10.3)',' sprec_nei: T_init =',Tinit(1,1,1),' K, seed eps =',eps
   if(tend.lt.0.0) tend=60.d0
   if(dtout.lt.0.0) dtout=1.d0
+contains
+
+  !! seed functions of x for the two sheets and their derivatives
+  subroutine seed_f(xx,f1,df1,f2,df2)
+    double precision,intent(in)::xx
+    double precision,intent(out)::f1,df1,f2,df2
+    integer::m,nm
+    double precision::k,p1,p2,r
+    integer(8)::st
+    if(sp_noise.le.0) then
+       f1=cos(2.d0*pi*xx/lx) ; df1=-2.d0*pi/lx*sin(2.d0*pi*xx/lx)
+       f2=f1 ; df2=df1
+       return
+    endif
+    nm=max(sp_nmodes,1)
+    f1=0.d0 ; df1=0.d0 ; f2=0.d0 ; df2=0.d0
+    st=12345_8
+    do m=1,nm
+       k=2.d0*pi*dble(m)/lx
+       call lcg(st,r) ; p1=2.d0*pi*r
+       call lcg(st,r) ; p2=2.d0*pi*r
+       f1=f1+cos(k*xx+p1) ; df1=df1-k*sin(k*xx+p1)
+       f2=f2+cos(k*xx+p2) ; df2=df2-k*sin(k*xx+p2)
+    enddo
+    r=1.d0/sqrt(dble(nm))
+    f1=f1*r ; df1=df1*r ; f2=f2*r ; df2=df2*r
+  end subroutine seed_f
+
+  !! linear congruential generator (Numerical Recipes constants), r in [0,1)
+  subroutine lcg(st,r)
+    integer(8),intent(inout)::st
+    double precision,intent(out)::r
+    st=mod(1664525_8*st+1013904223_8,4294967296_8)
+    r=dble(st)/4294967296.d0
+  end subroutine lcg
+
 end subroutine sprec_nei

@@ -73,6 +73,9 @@ none:nei_elements; NEI elements besides hydrogen (none, or a comma list of he,c,
 0:flag_rad; (0:no radiative IR, 2:Black-body radiative; with flag_nei: optically thin radiative rates, element photoionisation and (flag_nei_fb=1) radiative heating/losses, output Q_nei)
 5777.d0:rad_temp; Black-body radiation temperature
 1.0:rad_dil; dilution factor W of the radiation field, J = W*B_nu(rad_temp) (1: full blackbody; ~0.5 just above the photosphere)
+0.1:sp_width; sprec_nei: current-sheet half-width [L0]
+0:sp_noise; sprec_nei seed: 0 single mode cos(2 pi x/20), 1 broadband noise (sp_nmodes modes, random phases; amplitude debug_parameter)
+64:sp_nmodes; sprec_nei: number of noise modes (wavelengths 20/m L0, m = 1..sp_nmodes)
 0:nei_eqmode; NEI with feedback: 1 = equilibrium ionisation (populations reset to equilibrium every step at fixed thermal + ionisation energy; losses from cool_file)
 none:cool_file; NEI passive (flag_nei_fb=0) or equilibrium (nei_eqmode=1) runs: optically thin loss table n_e n_H Lambda(T) (e.g. atomic/radloss_h_he.dat), with nei_heat_eq=1 a fixed heating = initial loss
 0:nei_heat_eq; NEI with flag_rad=2 and feedback: 1 = add a fixed heating equal to -Q of the initial state (keeps an initial equilibrium static)
