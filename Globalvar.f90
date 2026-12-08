@@ -67,6 +67,7 @@ use HDF5
   double precision,save :: rad_temp
   double precision,save :: rad_dil=1.d0 !dilution factor W of the radiation field J = W*B_nu(rad_temp)
   double precision,save :: hc_tol=1.d-10 !relative residual of the implicit conduction iterations
+  integer,save :: hc_gen=0 !implicit conduction: 1 = general matrix builder also in 1D/2D (always in 3D)
   integer,save :: hc_order=2 !implicit conduction: 1 backward Euler after the step, 2 TR-BDF2 Strang-split
   double precision,save :: hc_sat=1.d0 !heat-flux saturation (Cowie & McKee 1977) factor phi, 0: off
   double precision,allocatable,save::GM_rec_rad(:,:,:),Gm_ion_rad(:,:,:),radrat(:,:,:,:,:),rad_cooling_h(:,:)

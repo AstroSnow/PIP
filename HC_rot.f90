@@ -1,7 +1,7 @@
 module HC_rot
   use globalvar,only:ix,jx,kx,kapper,dx,dy,dz,dxc,dyc,dzc,gm,margin,ndim,&
        flag_mhd,dt,dt_cnd,nt,hc_split,hc_sch,hc_max,x,y,z,sor_omega,total_iter,&
-       neighbor,mpi_siz,total_prc,my_rank,x,y,z,tiny,hc_type,flag_mpi,flag_bnd,hc_tol,hc_sat,&
+       neighbor,mpi_siz,total_prc,my_rank,x,y,z,tiny,hc_type,flag_mpi,flag_bnd,hc_tol,hc_sat,hc_gen,&
        safety_cnd,nsub_max,time,pr_lim,ro_lim,flag_cyl
   use scheme_rot,only:cq2pv_hd,pv2cq_hd,cq2pv_mhd,pv2cq_mhd
   use MPI_rot,only:mpi_double_interface
@@ -99,6 +99,12 @@ contains
     hc_dt=h
     hc_satf=1.d0
     if(hc_sat.gt.0.d0) call hc_set_satf(ro,tc,bx,by,bz)
+    if(ndim.eq.3 .or. hc_gen.ge.1) then
+       !! general builder (3D; 1D/2D with hc_gen=1); HD: B=0, isotropic
+       call set_matrix_source_gen(matrix,source,roc,tc,bx,by,bz)
+       call set_matrix_boundary(matrix)
+       return
+    endif
     select case(ndim)
     case(1)
        b1=bx ; b2=by ; b3=bz
@@ -507,6 +513,107 @@ contains
   !! 1D: backward Euler for d(te)/dt = gm (gm-1)/roc d/dx (kc_face b_x^2/b^2 d te/dx),
   !! with the face conductivity and field factor of the explicit flux (cal_hc_flux,
   !! cal_coef_hc: harmonic mean of kc, isotropic where b^2 < 1e-10), linearised in kc
+  !! General implicit conduction matrix for any dimension (3D: 7-point with hc_split=1,
+  !! 19-point with hc_split=2; also 1D/2D with hc_gen=1). Same discretisation as the
+  !! 2D matrices: at the face between cell c and its neighbour nb in direction d,
+  !!   F = -kf [n_d^2 (T_nb - T_c)/dx_d + sum_{e/=d} n_d n_e (T(c+e)+T(nb+e)-T(c-e)-T(nb-e))/(4 dx_e)],
+  !! kf = kapper te_face^hc_pow (times the saturation factor), n the field direction at
+  !! the face (isotropic: n = e_d where B^2 < hc_bb_iso); d(te)/dt = gm(gm-1)/roc div(-F).
+  !! hc_split=1: transverse (cross) terms explicit in the source; 2: all implicit.
+  subroutine set_matrix_source_gen(matrix,source,ro,te,bx,by,bz)
+    double precision,intent(inout):: matrix(ix,jx,kx,n_hc),source(ix,jx,kx)
+    double precision,intent(in)::ro(ix,jx,kx),te(ix,jx,kx),bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx)
+    double precision::coef,kf,w,we,bf(3),b2,nv(3),dxn,dxcd,dxe
+    integer::i,j,k,d,e,sd,c(3),nb(3),off(3),fl(3),m0
+    matrix=0.d0
+    source=te
+    do k=ks,ke; do j=js,je; do i=is,ie
+       c=(/i,j,k/)
+       matrix(i,j,k,1)=1.d0     !(M = I - h L)
+       coef=gm*(gm-1.d0)*hc_dt*kapper/ro(i,j,k)
+       do d=1,ndim
+          do sd=-1,1,2
+             nb=c ; nb(d)=c(d)+sd
+             fl=c ; if(sd.lt.0) fl=nb          !(face index: lower cell)
+             kf=(0.5d0*(te(i,j,k)+te(nb(1),nb(2),nb(3))))**hc_pow*hc_satf(fl(1),fl(2),fl(3),d)
+             bf(1)=0.5d0*(bx(i,j,k)+bx(nb(1),nb(2),nb(3)))
+             bf(2)=0.5d0*(by(i,j,k)+by(nb(1),nb(2),nb(3)))
+             bf(3)=0.5d0*(bz(i,j,k)+bz(nb(1),nb(2),nb(3)))
+             b2=bf(1)**2+bf(2)**2+bf(3)**2
+             if(b2.ge.hc_bb_iso) then
+                nv=bf/sqrt(b2)
+             else
+                nv=0.d0 ; nv(d)=1.d0
+             endif
+             dxn=hc_dxn(d,fl(d)) ; dxcd=hc_dxc(d,c(d))
+             !! normal term (implicit)
+             w=coef*kf*nv(d)**2/(dxn*dxcd)
+             off=0 ; off(d)=sd
+             m0=hc_idx(off)
+             matrix(i,j,k,m0)=matrix(i,j,k,m0)-w
+             matrix(i,j,k,1)=matrix(i,j,k,1)+w
+             !! cross terms
+             do e=1,ndim
+                if(e.eq.d) cycle
+                if(nv(d)*nv(e).eq.0.d0) cycle
+                dxe=hc_dxc(e,c(e))
+                we=sd*coef*kf*nv(d)*nv(e)/(4.d0*dxe*dxcd)
+                if(hc_split.ge.2) then
+                   off=0 ; off(e)=1        ; m0=hc_idx(off) ; matrix(i,j,k,m0)=matrix(i,j,k,m0)-we
+                   off=0 ; off(e)=-1       ; m0=hc_idx(off) ; matrix(i,j,k,m0)=matrix(i,j,k,m0)+we
+                   off=0 ; off(d)=sd ; off(e)=1  ; m0=hc_idx(off) ; matrix(i,j,k,m0)=matrix(i,j,k,m0)-we
+                   off=0 ; off(d)=sd ; off(e)=-1 ; m0=hc_idx(off) ; matrix(i,j,k,m0)=matrix(i,j,k,m0)+we
+                else
+                   source(i,j,k)=source(i,j,k)+we*(hc_te(te,c,e,1,0,0)+hc_te(te,c,e,1,d,sd) &
+                        -hc_te(te,c,e,-1,0,0)-hc_te(te,c,e,-1,d,sd))
+                endif
+             enddo
+          enddo
+       enddo
+    enddo; enddo; enddo
+  end subroutine set_matrix_source_gen
+
+  !! te at c + s e_e (+ sd e_d if d>0)
+  double precision function hc_te(te,c,e,s,d,sd)
+    double precision,intent(in)::te(ix,jx,kx)
+    integer,intent(in)::c(3),e,s,d,sd
+    integer::p(3)
+    p=c ; p(e)=p(e)+s
+    if(d.gt.0) p(d)=p(d)+sd
+    hc_te=te(p(1),p(2),p(3))
+  end function hc_te
+
+  !! stencil entry with offsets off (stop if the stencil does not have it)
+  integer function hc_idx(off)
+    integer,intent(in)::off(3)
+    integer::n
+    do n=1,n_hc
+       if(di(n).eq.off(1) .and. dj(n).eq.off(2) .and. dk(n).eq.off(3)) then
+          hc_idx=n ; return
+       endif
+    enddo
+    print*,'HC: stencil entry not found',off
+    stop
+  end function hc_idx
+
+  !! distance between the centres of cells l and l+1 in direction d; width of cell l
+  double precision function hc_dxn(d,l)
+    integer,intent(in)::d,l
+    select case(d)
+    case(1); hc_dxn=dx(l)
+    case(2); hc_dxn=dy(l)
+    case default; hc_dxn=dz(l)
+    end select
+  end function hc_dxn
+  double precision function hc_dxc(d,l)
+    integer,intent(in)::d,l
+    select case(d)
+    case(1); hc_dxc=dxc(l)
+    case(2); hc_dxc=dyc(l)
+    case default; hc_dxc=dzc(l)
+    end select
+  end function hc_dxc
+
   subroutine set_matrix_source_1D(matrix,source,ro,te,bx,by,bz)
     double precision,intent(inout):: matrix(ix,jx,kx,n_hc),source(ix,jx,kx)
     double precision,intent(in)::ro(ix,jx,kx),te(ix,jx,kx),bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx)
