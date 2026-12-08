@@ -21,6 +21,7 @@ module model_rot
        flag_hc_test,safety_cnd,nsub_max,b_cr,flag_ps,flag_cyl, &
        vd_cri,j_cri,flag_damp,damp_time,flag_rad, T0, n0, L0,flag_IR_type, &
        flag_visc, nu_0, esav, emsavtime, rad_temp, rad_dil, rad_field, rad_spec_file, nei_heat_eq, hc_tol, &
+       artvis_type, artvis_h, artvis_osc, &
        atm_file, atm_zmin, atm_zmax, atm_grav, atm_vamp, atm_period, atm_ncyc, &
 	ac_sav, xi_sav, ion_sav, rec_sav, col_sav, gr_sav, vs_sav, heat_sav, et_sav, ps_sav,&
 	U_m_backup,U_h_backup,n_levels,flag_photo_heating,n_tracer,i_tr0,flag_nei,flag_nei_fb,&
@@ -216,6 +217,12 @@ subroutine get_parameters
         read(tmp(1:ind_e-1),*)rad_temp
      else if(key.eq.'rad_dil') then
         read(tmp(1:ind_e-1),*)rad_dil
+     else if(key.eq.'artvis_type') then
+        read(tmp(1:ind_e-1),*)artvis_type
+     else if(key.eq.'artvis_osc') then
+        read(tmp(1:ind_e-1),*)artvis_osc
+     else if(key.eq.'artvis_h') then
+        read(tmp(1:ind_e-1),*)artvis_h
      else if(key.eq.'hc_tol') then
         read(tmp(1:ind_e-1),*)hc_tol
      else if(key.eq.'nei_heat_eq') then

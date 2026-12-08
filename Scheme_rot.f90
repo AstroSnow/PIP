@@ -18,7 +18,9 @@ module scheme_rot
        x,y,z,col,n_fraction,flag_ir,gm_rec,gm_ion,gm_rec_rad,gm_ion_rad,t_ir,mpi_pos,my_rank,&
        debug_parameter,ro_lim,pr_lim,tiny,cmax,dsc,b_cr,damp_time,flag_damp,&
        oldke_damp,flag_rad,ion_pot,flag_IR_type,nexcite,colrat,radrat,gm_rec_ref,&
-       n_levels,heat_photon,cool_photon,flag_photo_heating,n_tracer,i_tr0
+       n_levels,heat_photon,cool_photon,flag_photo_heating,n_tracer,i_tr0,flag_nei,artvis_h,artvis_osc,&
+       neighbor
+  use NEI_elements,only:n_el,el_off,el_nst
   use MPI_rot,only:mpi_double_interface
   use Boundary_rot,only:bnd_divb
   !use PIP_rot,only:hydrogen_excitation_timestep
@@ -936,6 +938,241 @@ contains
     return
   end subroutine artvis
   
+  !! Slope-limited diffusion (Rempel 2014, ApJ 789, 132; artvis_type=1) for the SLW
+  !! scheme, in direction dir, applied after the step (dt):
+  !!   f_q = -0.5 c Phi_q (q_R - q_L),  Phi = max(0, 1 + h (r - 1)),  r = (q_R-q_L)/(q_{i+1}-q_i)
+  !! (Phi = 0 where r <= 0), with q_L, q_R the limited linear reconstructions (generalised
+  !! minmod, theta) at the face and c the face average of the fastest signal speed plus |v|.
+  !! Phi vanishes in smooth regions (r ~ dx^2) and is ~1 at discontinuities and extrema;
+  !! for rho and e_int it is measured on their logarithms (stratified atmospheres).
+  !! The primitive variables rho, v, e_int = p/(gm-1), B (diffB), psi are diffused and the
+  !! conserved fluxes are built consistently, so that a contact (uniform v and p) is
+  !! diffused without generating velocity or pressure perturbations:
+  !!   F_rho = f_rho,  F_m = vbar f_rho + rhobar f_v,  F_B = f_B,
+  !!   F_E = 0.5 |vbar|^2 f_rho + rhobar vbar.f_v + f_eint + Bbar.f_B
+  !! Tracers rho*X: F = X_upwind f_rho + rhobar f_X, f_X = -0.5 c Phi_g (X_R-X_L) - Xbar sum f,
+  !! one Phi_g per element group (NEI: hydrogen, each element; from the logarithms of the
+  !! fractions), so the fractions of an element still sum to one. Generic tracers (no NEI)
+  !! are diffused individually (Phi from X itself).
+  subroutine artvis_sld(dir,U,dt,nvar,mhd,diffB)
+    integer,intent(in)::dir,nvar,mhd
+    logical,intent(in)::diffB
+    double precision,intent(inout)::U(ix,jx,kx,nvar)
+    double precision,intent(in)::dt
+    integer,parameter::nqmax=9
+    double precision::q(ix,jx,kx,nqmax),fq(ix,jx,kx,nqmax),F(ix,jx,kx,nvar)
+    double precision::de(ix,jx,kx),vx(ix,jx,kx),vy(ix,jx,kx),vz(ix,jx,kx),pr(ix,jx,kx)
+    double precision::bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx),cc(ix,jx,kx),phi(ix,jx,kx)
+    double precision::xf(ix,jx,kx),xr(ix,jx,kx),ql(ix,jx,kx),qr(ix,jx,kx),dqc(ix,jx,kx)
+    double precision::rb(ix,jx,kx),vb(ix,jx,kx,3),bb(ix,jx,kx,3),phig(ix,jx,kx)
+    double precision::dsp,fsum(ix,jx,kx)
+    double precision,allocatable::fx(:,:,:,:)
+    integer::is1,js1,ks1,xs,xe,ys,ye,zs,ze,nq,n,m,i,j,k,g,ng,n1,n2
+    integer::ivb(3),iqb(3)
+    is1=0 ; js1=0 ; ks1=0
+    xs=1 ; xe=ix ; ys=1 ; ye=jx ; zs=1 ; ze=kx
+    select case(dir)
+    case(1); is1=1 ; xs=2 ; xe=ix-2
+    case(2); js1=1 ; ys=2 ; ye=jx-2
+    case(3); ks1=1 ; zs=2 ; ze=kx-2
+    end select
+    !! primitive variables and signal speed
+    if(mhd.eq.1) then
+       call cq2pv_mhd(de,vx,vy,vz,pr,bx,by,bz,U)
+       cc=sqrt(gm*max(pr,pr_lim)/max(de,ro_lim)+(bx*bx+by*by+bz*bz)/max(de,ro_lim)) &
+            +sqrt(vx*vx+vy*vy+vz*vz)
+    else
+       call cq2pv_hd(de,vx,vy,vz,pr,U)
+       bx=0.d0 ; by=0.d0 ; bz=0.d0
+       cc=sqrt(gm*max(pr,pr_lim)/max(de,ro_lim))+sqrt(vx*vx+vy*vy+vz*vz)
+    endif
+    q(:,:,:,1)=de ; q(:,:,:,2)=vx ; q(:,:,:,3)=vy ; q(:,:,:,4)=vz ; q(:,:,:,5)=pr/(gm-1.d0)
+    nq=5
+    if(mhd.eq.1 .and. diffB) then
+       q(:,:,:,6)=bx ; q(:,:,:,7)=by ; q(:,:,:,8)=bz ; nq=8
+       if(nvar.ge.9 .and. flag_divb.ge.1) then
+          q(:,:,:,9)=U(:,:,:,9) ; nq=9
+       endif
+    endif
+    !! face values (face i+1/2 stored at i)
+    fq=0.d0 ; F=0.d0
+    cc(xs:xe,ys:ye,zs:ze)=0.5d0*(cc(xs:xe,ys:ye,zs:ze)+cc(xs+is1:xe+is1,ys+js1:ye+js1,zs+ks1:ze+ks1))
+    do n=1,nq
+       call sld_face(q(:,:,:,n),phi,ql,qr,dqc)
+       if(n.eq.1 .or. n.eq.5) then
+          !! rho, e_int: smoothness (Phi) measured on the logarithm, so that a stratified
+          !! (exponential) atmosphere is smooth, while contacts and shocks are still detected
+          xf=log(max(q(:,:,:,n),tiny))
+          call sld_face(xf,phi,xr,rb,phig)
+       endif
+       fq(xs:xe,ys:ye,zs:ze,n)=-0.5d0*cc(xs:xe,ys:ye,zs:ze)*phi(xs:xe,ys:ye,zs:ze) &
+            *(qr(xs:xe,ys:ye,zs:ze)-ql(xs:xe,ys:ye,zs:ze))
+    enddo
+    rb=0.d0 ; vb=0.d0 ; bb=0.d0
+    rb(xs:xe,ys:ye,zs:ze)=0.5d0*(de(xs:xe,ys:ye,zs:ze)+de(xs+is1:xe+is1,ys+js1:ye+js1,zs+ks1:ze+ks1))
+    vb(xs:xe,ys:ye,zs:ze,1)=0.5d0*(vx(xs:xe,ys:ye,zs:ze)+vx(xs+is1:xe+is1,ys+js1:ye+js1,zs+ks1:ze+ks1))
+    vb(xs:xe,ys:ye,zs:ze,2)=0.5d0*(vy(xs:xe,ys:ye,zs:ze)+vy(xs+is1:xe+is1,ys+js1:ye+js1,zs+ks1:ze+ks1))
+    vb(xs:xe,ys:ye,zs:ze,3)=0.5d0*(vz(xs:xe,ys:ye,zs:ze)+vz(xs+is1:xe+is1,ys+js1:ye+js1,zs+ks1:ze+ks1))
+    bb(xs:xe,ys:ye,zs:ze,1)=0.5d0*(bx(xs:xe,ys:ye,zs:ze)+bx(xs+is1:xe+is1,ys+js1:ye+js1,zs+ks1:ze+ks1))
+    bb(xs:xe,ys:ye,zs:ze,2)=0.5d0*(by(xs:xe,ys:ye,zs:ze)+by(xs+is1:xe+is1,ys+js1:ye+js1,zs+ks1:ze+ks1))
+    bb(xs:xe,ys:ye,zs:ze,3)=0.5d0*(bz(xs:xe,ys:ye,zs:ze)+bz(xs+is1:xe+is1,ys+js1:ye+js1,zs+ks1:ze+ks1))
+    !! conserved fluxes
+    F(:,:,:,1)=fq(:,:,:,1)
+    do m=1,3
+       F(:,:,:,1+m)=vb(:,:,:,m)*fq(:,:,:,1)+rb*fq(:,:,:,1+m)
+    enddo
+    F(:,:,:,5)=0.5d0*(vb(:,:,:,1)**2+vb(:,:,:,2)**2+vb(:,:,:,3)**2)*fq(:,:,:,1) &
+         +rb*(vb(:,:,:,1)*fq(:,:,:,2)+vb(:,:,:,2)*fq(:,:,:,3)+vb(:,:,:,3)*fq(:,:,:,4)) &
+         +fq(:,:,:,5)
+    if(nq.ge.8) then
+       do m=1,3
+          F(:,:,:,5+m)=fq(:,:,:,5+m)
+          F(:,:,:,5)=F(:,:,:,5)+bb(:,:,:,m)*fq(:,:,:,5+m)
+       enddo
+       if(nq.ge.9) F(:,:,:,9)=fq(:,:,:,9)
+    endif
+    !! tracers (MHD only): groups of fractions
+    if(mhd.eq.1 .and. n_tracer.gt.0) then
+       allocate(fx(ix,jx,kx,n_tracer))
+       if(flag_nei.ge.1) then
+          ng=1+n_el
+       else
+          ng=n_tracer
+       endif
+       do g=1,ng
+          if(flag_nei.ge.1) then
+             if(g.eq.1) then
+                n1=i_tr0 ; n2=i_tr0+n_levels
+             else
+                n1=i_tr0+el_off(g-1)-1 ; n2=n1+el_nst(g-1)-1
+             endif
+          else
+             n1=i_tr0+g-1 ; n2=n1
+          endif
+          phig=0.d0
+          do n=n1,n2
+             !! (smoothness on the logarithm: fractions vary exponentially in stratified atmospheres)
+             if(flag_nei.ge.1) then
+                xf=log(max(U(:,:,:,n)/max(de,ro_lim),0.d0)+1.d-12)
+             else
+                xf=U(:,:,:,n)/max(de,ro_lim)     !(generic tracers: X and 1-X diffuse alike)
+             endif
+             call sld_face(xf,phi,ql,qr,dqc)
+             phig=max(phig,phi)
+          enddo
+          !! fraction fluxes f_k = -0.5 c Phi_g (X_R - X_L)_k (limited reconstruction, second
+          !! order), corrected by -Xbar_k sum_j f_j so that they sum to zero
+          fsum=0.d0
+          do n=n1,n2
+             xf=U(:,:,:,n)/max(de,ro_lim)
+             call sld_face(xf,phi,ql,qr,dqc)
+             fx(:,:,:,n-n1+1)=0.d0
+             fx(xs:xe,ys:ye,zs:ze,n-n1+1)=-0.5d0*cc(xs:xe,ys:ye,zs:ze)*phig(xs:xe,ys:ye,zs:ze) &
+                  *(qr(xs:xe,ys:ye,zs:ze)-ql(xs:xe,ys:ye,zs:ze))
+             fsum=fsum+fx(:,:,:,n-n1+1)
+          enddo
+          if(n2.eq.n1) fsum=0.d0      !(single tracer: no sum constraint)
+          do n=n1,n2
+             xf=U(:,:,:,n)/max(de,ro_lim)
+             xr=0.d0
+             xr(xs:xe,ys:ye,zs:ze)=xf(xs+is1:xe+is1,ys+js1:ye+js1,zs+ks1:ze+ks1)
+             where(fq(:,:,:,1).ge.0.d0)
+                F(:,:,:,n)=xf*fq(:,:,:,1)
+             elsewhere
+                F(:,:,:,n)=xr*fq(:,:,:,1)
+             end where
+             F(xs:xe,ys:ye,zs:ze,n)=F(xs:xe,ys:ye,zs:ze,n)+rb(xs:xe,ys:ye,zs:ze)* &
+                  (fx(xs:xe,ys:ye,zs:ze,n-n1+1)-0.5d0*(xf(xs:xe,ys:ye,zs:ze)+xr(xs:xe,ys:ye,zs:ze)) &
+                  *fsum(xs:xe,ys:ye,zs:ze))
+          enddo
+       enddo
+    endif
+    !! no artificial diffusion through physical (non-periodic) boundaries: the ghost
+    !! cells there are set by the boundary condition (a kink at the boundary face would
+    !! otherwise drive a diffusive flux through it every step)
+    if(flag_bnd(2*dir-1).ne.1) then
+       if(neighbor(2*dir-1).eq.-1) then
+          select case(dir)
+          case(1); F(1:margin(1),:,:,:)=0.d0
+          case(2); F(:,1:margin(2),:,:)=0.d0
+          case(3); F(:,:,1:margin(3),:)=0.d0
+          end select
+       endif
+       if(neighbor(2*dir).eq.-1) then
+          select case(dir)
+          case(1); F(ix-margin(1):ix,:,:,:)=0.d0
+          case(2); F(:,jx-margin(2):jx,:,:)=0.d0
+          case(3); F(:,:,kx-margin(3):kx,:)=0.d0
+          end select
+       endif
+    endif
+    !! update the cells between two computed faces
+    do n=1,nvar
+       select case(dir)
+       case(1)
+          do i=xs+1,xe
+             U(i,:,:,n)=U(i,:,:,n)-dt*(F(i,:,:,n)-F(i-1,:,:,n))/dx(i)
+          enddo
+       case(2)
+          do j=ys+1,ye
+             U(:,j,:,n)=U(:,j,:,n)-dt*(F(:,j,:,n)-F(:,j-1,:,n))/dy(j)
+          enddo
+       case(3)
+          do k=zs+1,ze
+             U(:,:,k,n)=U(:,:,k,n)-dt*(F(:,:,k,n)-F(:,:,k-1,n))/dz(k)
+          enddo
+       end select
+    enddo
+
+  contains
+
+    !! Limited reconstructions q_L (cell i), q_R (cell i+1) at face i+1/2 (stored at i),
+    !! the jump q_{i+1}-q_i and the limiter Phi
+    subroutine sld_face(v,ph,vl,vr,dv)
+      double precision,intent(in)::v(ix,jx,kx)
+      double precision,intent(out)::ph(ix,jx,kx),vl(ix,jx,kx),vr(ix,jx,kx),dv(ix,jx,kx)
+      double precision::sl(ix,jx,kx),a,b,c,rr,d2a,d2b,dm
+      integer::i2,j2,k2,lo1,hi1,lo2,hi2,lo3,hi3
+      sl=0.d0 ; vl=0.d0 ; vr=0.d0 ; dv=0.d0 ; ph=0.d0
+      !! limited slope in cells xs..xe+1 (needs neighbours)
+      lo1=max(xs,1+is1) ; hi1=min(xe+is1,ix-is1)
+      lo2=max(ys,1+js1) ; hi2=min(ye+js1,jx-js1)
+      lo3=max(zs,1+ks1) ; hi3=min(ze+ks1,kx-ks1)
+      do k2=lo3,hi3; do j2=lo2,hi2; do i2=lo1,hi1
+         a=theta*(v(i2,j2,k2)-v(i2-is1,j2-js1,k2-ks1))
+         b=0.5d0*(v(i2+is1,j2+js1,k2+ks1)-v(i2-is1,j2-js1,k2-ks1))
+         c=theta*(v(i2+is1,j2+js1,k2+ks1)-v(i2,j2,k2))
+         if(a.gt.0.d0 .and. b.gt.0.d0 .and. c.gt.0.d0) then
+            sl(i2,j2,k2)=min(a,b,c)
+         else if(a.lt.0.d0 .and. b.lt.0.d0 .and. c.lt.0.d0) then
+            sl(i2,j2,k2)=max(a,b,c)
+         endif
+      enddo; enddo; enddo
+      do k2=zs,ze; do j2=ys,ye; do i2=xs,xe
+         vl(i2,j2,k2)=v(i2,j2,k2)+0.5d0*sl(i2,j2,k2)
+         vr(i2,j2,k2)=v(i2+is1,j2+js1,k2+ks1)-0.5d0*sl(i2+is1,j2+js1,k2+ks1)
+         dv(i2,j2,k2)=v(i2+is1,j2+js1,k2+ks1)-v(i2,j2,k2)
+         if((vr(i2,j2,k2)-vl(i2,j2,k2))*dv(i2,j2,k2).gt.0.d0) then
+            rr=(vr(i2,j2,k2)-vl(i2,j2,k2))/dv(i2,j2,k2)
+            ph(i2,j2,k2)=max(0.d0,1.d0+artvis_h*(rr-1.d0))
+         endif
+         !! oscillation sensor (artvis_osc > 0): the curvature changes sign across the
+         !! face with a magnitude comparable to the jumps (a discontinuity or grid-scale
+         !! ripple, not a smooth extremum or inflection point): full diffusion
+         if(artvis_osc.gt.0.d0 .and. i2-is1.ge.1 .and. j2-js1.ge.1 .and. k2-ks1.ge.1 .and. &
+              i2+2*is1.le.ix .and. j2+2*js1.le.jx .and. k2+2*ks1.le.kx) then
+            d2a=v(i2+is1,j2+js1,k2+ks1)-2.d0*v(i2,j2,k2)+v(i2-is1,j2-js1,k2-ks1)
+            d2b=v(i2+2*is1,j2+2*js1,k2+2*ks1)-2.d0*v(i2+is1,j2+js1,k2+ks1)+v(i2,j2,k2)
+            dm=max(abs(v(i2,j2,k2)-v(i2-is1,j2-js1,k2-ks1)),abs(dv(i2,j2,k2)), &
+                 abs(v(i2+2*is1,j2+2*js1,k2+2*ks1)-v(i2+is1,j2+js1,k2+ks1)))
+            if(d2a*d2b.lt.0.d0 .and. abs(d2a)+abs(d2b).gt.artvis_osc*dm .and. dm.gt.0.d0) &
+                 ph(i2,j2,k2)=1.d0
+         endif
+      enddo; enddo; enddo
+    end subroutine sld_face
+
+  end subroutine artvis_sld
+
   subroutine set_heat_conductivity(U_h,U_m)
     double precision,intent(inout)::U_h(ix,jx,kx,nvar_h),U_m(ix,jx,kx,nvar_m)
   end subroutine set_heat_conductivity

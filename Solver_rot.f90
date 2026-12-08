@@ -9,7 +9,7 @@ module solver_rot
 !====================================================================
   use globalvar,only:ix,jx,kx,nvar_h,nvar_m,ndim,ac,xi_n,dtout,&
        flag_mpi,my_rank,nout,time,flag_sch,flag_mhd,flag_pip,eta,&
-       flag_divb,flag_grav,flag_amb,flag_artvis,flag_resi,flag_heat,&
+       flag_divb,flag_grav,flag_amb,flag_artvis,flag_resi,flag_heat,artvis_type,&
        flag_visc,dt,dx,dy,dz,t_order,margin,dsc,dxc,dyc,dzc,ig,nt,x,flag_col, &
        flag_ir,no_advection,x,y,z,s_order,flag_hll,flag_time,hc_integ, &
        flag_hc_test,flag_cyl,gra,flag_damp,flag_rad
@@ -23,7 +23,7 @@ module solver_rot
  ! this contains all the routines need for each scheme to calculate cfl condition, converting between physcial and conserved quantities, calculate 
   use scheme_rot,only:set_heat_conductivity,&
        set_viscosity,&
-       artvis,mhd_fluxes,hd_fluxes, &
+       artvis,artvis_sld,mhd_fluxes,hd_fluxes, &
        divb_cleaning_Dedner_source,divb_cleaning_Dedner_iter,derivative,vel_damp!,divb_flux_tmp
   use Res_rot,only:set_resistivity
   use Visc_rot,only:source_visc,initialize_visc
@@ -315,6 +315,21 @@ contains
     double precision, intent(in) :: dt
     integer dir
 
+    !! slope-limited diffusion on primitive variables (default); flag_artvis=2: no
+    !! diffusion of B (artificial resistivity in resistive_flux instead)
+    if(artvis_type.ge.1 .and. flag_artvis.ge.1) then
+       do dir=1,ndim
+          if(flag_mhd.eq.1) then
+             call artvis_sld(dir,U_m,dt,nvar_m,1,flag_artvis.eq.1)
+             call PIPbnd(U_h,U_m,0)
+          endif
+          if(flag_mhd.eq.0.or.flag_pip.eq.1) then
+             call artvis_sld(dir,U_h,dt,nvar_h,0,.false.)
+             call PIPbnd(U_h,U_m,0)
+          endif
+       enddo
+       return
+    endif
     if(flag_artvis.eq.1) then
        do dir=1,ndim
           if(flag_mhd.eq.1) then
@@ -512,7 +527,7 @@ subroutine resistive_flux(F_m,U_m)
   double precision bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx)
 !  double precision cx(ix,jx,kx),cy(ix,jx,kx),cz(ix,jx,kx),cc(ix,jx,kx)
   double precision cur(ix,jx,kx,3),cc(ix,jx,kx)
-  double precision ex(ix,jx,kx),ey(ix,jx,kx),ez(ix,jx,kx),et_art(ix,jx,kx)
+  double precision ex(ix,jx,kx),ey(ix,jx,kx),ez(ix,jx,kx),et_art(ix,jx,kx),etl(ix,jx,kx)
   double precision art_res,max_cc,deriv(ix,jx,kx),tmp,tmp2,bb(ix,jx,kx)
   double precision dgrid,limit,bmax
   integer i,j,k,n_art
@@ -522,6 +537,10 @@ subroutine resistive_flux(F_m,U_m)
      bx=U_m(:,:,:,6)
      by=U_m(:,:,:,7)
      bz=U_m(:,:,:,8)     
+     !! resistivity of this call: eta (flag_resi>=1) + artificial (flag_artvis=2); the
+     !! global eta is not changed (it was incremented by et_art at every call)
+     etl=0.d0
+     if(allocated(eta)) etl=eta
      if(flag_artvis.eq.2) then
 !        art_res=0.00002d0
 !        call set_resistivity(U_h,U_m)       
@@ -566,17 +585,17 @@ subroutine resistive_flux(F_m,U_m)
                    /bmax*dgrid**5) 
            enddo;enddo;enddo           
            et_art(3:ix-2,1,1)=art_res*min(0.25d0*( &
-                deriv(2:ix-3,1,1)+deriv(3:ix-2,1,1)+deriv(3:ix-1,1,1)),&
+                deriv(2:ix-3,1,1)+deriv(3:ix-2,1,1)+deriv(4:ix-1,1,1)),&
                 limit)/limit
         endif        
-        eta=eta+et_art
+        etl=etl+et_art
      endif
 !     ex=cx*eta
 !     ey=cy*eta
 !     ez=cz*eta
-     ex=cur(:,:,:,1)*eta
-     ey=cur(:,:,:,2)*eta
-     ez=cur(:,:,:,3)*eta
+     ex=cur(:,:,:,1)*etl
+     ey=cur(:,:,:,2)*etl
+     ez=cur(:,:,:,3)*etl
 
      
      F_m(:,:,:,5,1)=F_m(:,:,:,5,1)+ey*bz-ez*by

@@ -66,10 +66,14 @@ Fixed issues are in the git history; this file lists what is still open.
 
 ## Numerical schemes
 
-- **SLW scheme** (`flag_sch=1`) oscillates at contact discontinuities (density
-  and tracers over/undershoot by ~30% in a uniform-flow advection test): the
-  artificial viscosity is switched on by velocity jumps only.
-  `flag_artvis=2` diffuses only variables 1-5, not the tracers.
+- SLW (`flag_sch=1`) artificial diffusion: the default is now the slope-limited
+  diffusion of Rempel (2014) on primitive variables (`artvis_type=1`, `artvis_h=1`,
+  `artvis_osc=0.25`): non-oscillatory at contacts and bounded tracers, but second
+  order on smooth flow (`artvis_h>1` keeps 4th order but contacts ring by ~10%;
+  `artvis_type=0` is the original, velocity-switched diffusion, bit-identical to
+  before). The SLW velocity overshoots behind shocks (~10% in Sod) as before.
+- Static stratified atmospheres with SLW drift more than with HLLD (~5 m/s vs
+  1.6 m/s after 300 s in FAL-C, both diffusion types), mostly from the top boundary.
 
 ## n-level PIP model
 

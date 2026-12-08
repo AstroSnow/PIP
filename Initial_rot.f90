@@ -148,6 +148,12 @@ contains
           call nei_atmos
        case('hc_sine')
           call hc_sine
+       case('smooth_adv')
+          call smooth_adv
+       case('riemann1d')
+          call riemann1d
+       case('khi_lecoanet')
+          call khi_lecoanet
        case('nei_wave')
           call nei_wave
        case('nei_cond')
