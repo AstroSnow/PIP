@@ -1,7 +1,7 @@
 module HC_rot
   use globalvar,only:ix,jx,kx,kapper,dx,dy,dz,dxc,dyc,dzc,gm,margin,ndim,&
        flag_mhd,dt,dt_cnd,nt,hc_split,hc_sch,hc_max,x,y,z,sor_omega,total_iter,&
-       neighbor,mpi_siz,total_prc,my_rank,x,y,z,tiny,hc_type,flag_mpi,flag_bnd,hc_tol,&
+       neighbor,mpi_siz,total_prc,my_rank,x,y,z,tiny,hc_type,flag_mpi,flag_bnd,hc_tol,hc_sat,&
        safety_cnd,nsub_max,time,pr_lim,ro_lim,flag_cyl
   use scheme_rot,only:cq2pv_hd,pv2cq_hd,cq2pv_mhd,pv2cq_mhd
   use MPI_rot,only:mpi_double_interface
@@ -18,6 +18,12 @@ module HC_rot
   !! relative residual of the implicit iterations (setting hc_tol), exponent of the
   !! conductivity in the implicit matrices (hc_type=1: Spitzer 2.5, hc_type=0: 0)
   double precision,save::error=1.0d-5, hc_pow=2.5d0
+  !! time step of the implicit matrices (dt, or a stage length) and the saturation factor
+  !! of the face conductivities, hc_satf(i,j,k,d) at face i+1/2 (d=1), j+1/2 (d=2), k+1/2 (d=3)
+  double precision,save::hc_dt=0.d0
+  double precision,allocatable,save::hc_satf(:,:,:,:)
+  !! B^2 below which conduction is isotropic (as cal_coef_hc)
+  double precision,parameter::hc_bb_iso=1.d-10
 contains
   subroutine initialize_HC(flag_hc)
     integer,intent(inout)::flag_hc
@@ -25,6 +31,7 @@ contains
 
     total_iter=0
     error=hc_tol
+    allocate(hc_satf(ix,jx,kx,3)) ; hc_satf=1.d0
     hc_pow=2.5d0
     if(hc_type.eq.0) hc_pow=0.d0
     is=margin(1)+1;ie=ix-margin(1)
@@ -97,6 +104,14 @@ contains
        call mpiBND(bz,2)
     endif
 
+    if(mhd.ne.1) then
+       bx=0.d0 ; by=0.d0 ; bz=0.d0
+    endif
+    !! time step of the matrices; saturation factors of the face conductivities from the
+    !! temperature at the start of the step (hc_satf, cal_hc_flux)
+    hc_dt=dt
+    hc_satf=1.d0
+    if(hc_sat.gt.0.d0) call hc_set_satf(ro,te,bx,by,bz)
     select case(ndim)
     case(1)
        if(mhd.ne.1) then
@@ -138,6 +153,22 @@ contains
        call pv2cq_hd(ro,vx,vy,vz,pr,U)
     endif
   end subroutine HC
+
+  !! Saturation factors hc_satf of the explicit flux (cal_hc_flux) for the temperature te
+  subroutine hc_set_satf(ro,te,bx,by,bz)
+    double precision,intent(in)::ro(ix,jx,kx),te(ix,jx,kx),bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx)
+    double precision::coef_hc(ix,jx,kx,3,3),nbvec(ix,jx,kx,3),nbx_int(ix,jx,kx,3),nby_int(ix,jx,kx,3)
+    double precision::nbz_int(ix,jx,kx,3),kc(ix,jx,kx),bb(ix,jx,kx),flux(ix,jx,kx,3),tep(ix,jx,kx)
+    bb=bx*bx+by*by+bz*bz
+    call cal_coef_hc(coef_hc,nbvec,nbx_int,nby_int,nbz_int,bx,by,bz,bb)
+    tep=max(te,tiny)
+    if(hc_type.eq.1) then
+       call cal_kc_spitzer(kc,tep)
+    else
+       kc=kapper
+    endif
+    call cal_hc_flux(flux,ro,tep,kc,coef_hc,nbvec,nbx_int,nby_int,nbz_int)
+  end subroutine hc_set_satf
 
   !! y = A v on the interior (stencil offsets di,dj,dk; entry 1 is the diagonal)
   subroutine hc_matvec(matrix,v,y)
@@ -350,10 +381,11 @@ contains
        kf(i)=2.d0*kc(i+1,1,1)*kc(i,1,1)/max(kc(i+1,1,1)+kc(i,1,1),tiny)
        bxf=0.5d0*(bx(i,1,1)+bx(i+1,1,1)) ; byf=0.5d0*(by(i,1,1)+by(i+1,1,1)) ; bzf=0.5d0*(bz(i,1,1)+bz(i+1,1,1))
        bbf=bxf*bxf+byf*byf+bzf*bzf
-       if(bbf.ge.1.d-10) kf(i)=kf(i)*bxf*bxf/bbf
+       if(bbf.ge.hc_bb_iso) kf(i)=kf(i)*bxf*bxf/bbf
+       kf(i)=kf(i)*hc_satf(i,1,1,1)
     enddo
     do i=is,ie
-       eta=gm*(gm-1.0d0)*dt/ro(i,1,1)/dxc(i)
+       eta=gm*(gm-1.0d0)*hc_dt/ro(i,1,1)/dxc(i)
        matrix(i,1,1,2)=-eta*kf(i-1)/dx(i-1)
        matrix(i,1,1,3)=-eta*kf(i)/dx(i)
        matrix(i,1,1,1)=1.0d0-matrix(i,1,1,2)-matrix(i,1,1,3)
@@ -368,11 +400,11 @@ contains
     source=te
     do j=js,je;do i=is,ie
 !       eta=dt/(dx(i)*dx(i)*kapper
-       eta=kapper*dt*(gm-1.0d0)/ro(i,j)*gm
-       matrix(i,j,2)=-eta*(0.5d0*(te(i-1,j)+te(i,j)))**hc_pow/(dx(i-1)*dxc(i))
-       matrix(i,j,3)=-eta*(0.5d0*(te(i+1,j)+te(i,j)))**hc_pow/(dx(i)*dxc(i))
-       matrix(i,j,4)=-eta*(0.5d0*(te(i,j-1)+te(i,j)))**hc_pow/(dy(j-1)*dyc(j))
-       matrix(i,j,5)=-eta*(0.5d0*(te(i,j+1)+te(i,j)))**hc_pow/(dy(j)*dyc(j))
+       eta=kapper*hc_dt*(gm-1.0d0)/ro(i,j)*gm
+       matrix(i,j,2)=-eta*(0.5d0*(te(i-1,j)+te(i,j)))**hc_pow*hc_satf(i-1,j,1,1)/(dx(i-1)*dxc(i))
+       matrix(i,j,3)=-eta*(0.5d0*(te(i+1,j)+te(i,j)))**hc_pow*hc_satf(i,j,1,1)/(dx(i)*dxc(i))
+       matrix(i,j,4)=-eta*(0.5d0*(te(i,j-1)+te(i,j)))**hc_pow*hc_satf(i,j-1,1,2)/(dy(j-1)*dyc(j))
+       matrix(i,j,5)=-eta*(0.5d0*(te(i,j+1)+te(i,j)))**hc_pow*hc_satf(i,j,1,2)/(dy(j)*dyc(j))
        matrix(i,j,1)=1.0d0-matrix(i,j,2)-matrix(i,j,3)&
             -matrix(i,j,4)-matrix(i,j,5)
     enddo;enddo
@@ -383,54 +415,45 @@ contains
     double precision,intent(in)::ro(ix,jx),te(ix,jx)
     double precision,intent(in)::bx(ix,jx),by(ix,jx),bz(ix,jx)
     double precision bypx,bymx,bxpy,bxmy,bxp,byp,bxm,bym,b2n,b2e,b2s,b2w,eta
+    double precision cne,cnw,cnn,cns,cte,ctw,ctn,cts,ke,kw,kn,ks2
     integer i,j
-    !set matrix and source term-----------------------------------------
-    eta=gm*(gm-1.0d0)*dt*kapper
+    eta=gm*(gm-1.0d0)*hc_dt*kapper
     do j=js,je ; do i=is,ie
-!       bypx=(by(i,j-1)+by(i,j)+by(i+1,j)+by(i+1,j-1))/4.0d0
-!       bymx=(by(i-1,j-1)+by(i-1,j)+by(i,j)+by(i,j-1))/4.0d0
-!       bxpy=(bx(i-1,j)+bx(i,j)+bx(i,j+1)+bx(i-1,j+1))/4.0d0
-!       bxmy=(bx(i-1,j-1)+bx(i,j-1)+bx(i,j)+bx(i-1,j))/4.0d0
-!       bxp=bx(i,j) ; bxm=bx(i-1,j)
-!       byp=by(i,j) ; bym=by(i,j-1)
        bxp=0.5d0*(bx(i,j)+bx(i+1,j))
        bxm=0.5d0*(bx(i-1,j)+bx(i,j))
        bxpy=0.5d0*(bx(i,j+1)+bx(i,j))
        bxmy=0.5d0*(bx(i,j-1)+bx(i,j))
-
        bypx=0.5d0*(by(i,j)+by(i+1,j))
        bymx=0.5d0*(by(i,j)+by(i-1,j))
        byp=0.5d0*(by(i,j)+by(i,j+1))
        bym=0.5d0*(by(i,j-1)+by(i,j))
-       
-
-
-       b2n=byp**2+bxpy**2+((bz(i,j)+bz(i,j+1))/2.0d0)**2+epsi
-       b2e=bxp**2+bypx**2+((bz(i,j)+bz(i+1,j))/2.0d0)**2+epsi
-       b2s=bym**2+bxmy**2+((bz(i,j)+bz(i,j-1))/2.0d0)**2+epsi
-       b2w=bxm**2+bymx**2+((bz(i,j)+bz(i-1,j))/2.0d0)**2+epsi       
+       b2n=byp**2+bxpy**2+((bz(i,j)+bz(i,j+1))/2.0d0)**2
+       b2e=bxp**2+bypx**2+((bz(i,j)+bz(i+1,j))/2.0d0)**2
+       b2s=bym**2+bxmy**2+((bz(i,j)+bz(i,j-1))/2.0d0)**2
+       b2w=bxm**2+bymx**2+((bz(i,j)+bz(i-1,j))/2.0d0)**2
+       !! normal (cn) and cross (ct) field factors of each face; isotropic where B^2 is
+       !! below hc_bb_iso (as the explicit flux, cal_coef_hc)
+       cne=1.d0 ; cte=0.d0 ; cnw=1.d0 ; ctw=0.d0 ; cnn=1.d0 ; ctn=0.d0 ; cns=1.d0 ; cts=0.d0
+       if(b2e.ge.hc_bb_iso) then ; cne=bxp**2/b2e ; cte=bxp*bypx/b2e ; endif
+       if(b2w.ge.hc_bb_iso) then ; cnw=bxm**2/b2w ; ctw=bxm*bymx/b2w ; endif
+       if(b2n.ge.hc_bb_iso) then ; cnn=byp**2/b2n ; ctn=byp*bxpy/b2n ; endif
+       if(b2s.ge.hc_bb_iso) then ; cns=bym**2/b2s ; cts=bym*bxmy/b2s ; endif
+       !! face conductivities (times the saturation factor)
+       ke=((te(i+1,j)+te(i,j))/2.0d0)**hc_pow*hc_satf(i,j,1,1)
+       kw=((te(i,j)+te(i-1,j))/2.0d0)**hc_pow*hc_satf(i-1,j,1,1)
+       kn=((te(i,j+1)+te(i,j))/2.0d0)**hc_pow*hc_satf(i,j,1,2)
+       ks2=((te(i,j)+te(i,j-1))/2.0d0)**hc_pow*hc_satf(i,j-1,1,2)
        source(i,j)=te(i,j)+eta/ro(i,j)/dxc(i)/dyc(j)*(  &
-            ((te(i+1,j)+te(i,j))/2.0)**hc_pow*bxp*bypx/b2e* &
-            ((te(i,j+1)+te(i+1,j+1)-te(i,j-1)-te(i+1,j-1))/4.0d0)  - &
-            (((te(i,j)+te(i-1,j))/2.0)**hc_pow*bxm*bymx/b2w*  &
-            ((te(i-1,j+1)+te(i,j+1)-te(i-1,j-1)-te(i,j-1))/4.0d0))  + &
-            ((te(i,j+1)+te(i,j))/2.0)**hc_pow*byp*bxpy/b2n*  &
-            ((te(i+1,j)+te(i+1,j+1)-te(i-1,j)-te(i-1,j+1))/4.0d0)  - &
-            (((te(i,j)+te(i,j-1))/2.0)**hc_pow*bym*bxmy/b2s*  &
-            ((te(i+1,j-1)+te(i+1,j)-te(i-1,j-1)-te(i-1,j))/4.0d0)))
-       !set Matrix
-       matrix(i,j,2)=-eta/(dx(i-1)*dxc(i))/ro(i,j) &
-            *((te(i-1,j)+te(i,j))/2)**hc_pow*bxm**2/b2w
-       matrix(i,j,3)=-eta/(dx(i)*dxc(i))/ro(i,j)  &
-            *((te(i+1,j)+te(i,j))/2)**hc_pow*bxp**2/b2e
-       matrix(i,j,4)=-eta/(dy(j-1)*dyc(j))/ro(i,j) &
-            *((te(i,j)+te(i,j-1))/2)**hc_pow*bym**2/b2s
-       matrix(i,j,5)=-eta/(dy(j)*dyc(j))/ro(i,j) &
-            *((te(i,j)+te(i,j+1))/2)**hc_pow*byp**2/b2n
+            ke*cte*((te(i,j+1)+te(i+1,j+1)-te(i,j-1)-te(i+1,j-1))/4.0d0)  - &
+            kw*ctw*((te(i-1,j+1)+te(i,j+1)-te(i-1,j-1)-te(i,j-1))/4.0d0)  + &
+            kn*ctn*((te(i+1,j)+te(i+1,j+1)-te(i-1,j)-te(i-1,j+1))/4.0d0)  - &
+            ks2*cts*((te(i+1,j-1)+te(i+1,j)-te(i-1,j-1)-te(i-1,j))/4.0d0))
+       matrix(i,j,2)=-eta/(dx(i-1)*dxc(i))/ro(i,j)*kw*cnw
+       matrix(i,j,3)=-eta/(dx(i)*dxc(i))/ro(i,j)*ke*cne
+       matrix(i,j,4)=-eta/(dy(j-1)*dyc(j))/ro(i,j)*ks2*cns
+       matrix(i,j,5)=-eta/(dy(j)*dyc(j))/ro(i,j)*kn*cnn
        matrix(i,j,1)=1.0-(matrix(i,j,2)+matrix(i,j,3)+matrix(i,j,4)+matrix(i,j,5))
     enddo;enddo
-    
-    !--------------------------------------------------------------------
   end subroutine set_matrix_source_MHD2D5
 
   subroutine set_matrix_source_MHD2D9(matrix,source,ro,te,bx,by,bz)
@@ -448,7 +471,7 @@ contains
     
     do k=ks,ke;do j=js,je ;do i=is,ie          
 
-       eta=kapper*dt*(gm-1.0d0)/ro(i,j,k)*gm
+       eta=kapper*hc_dt*(gm-1.0d0)/ro(i,j,k)*gm
 !       bxl=bx(i-1,j,k) ; bxr=bx(i,j,k)
 !       bxd=(bx(i-1,j-1,k)+bx(i,j-1,k)+bx(i-1,j,k)+bx(i,j,k))/4.0d0
 !       bxu=(bx(i-1,j,k)+bx(i,j,k)+bx(i-1,j+1,k)+bx(i,j+1,k))/4.0d0
@@ -481,6 +504,11 @@ contains
        nyr=byr/(max(sqrt(bxr**2+byr**2+bzr**2),epsi))
        nyd=byd/(max(sqrt(bxd**2+byd**2+bzd**2),epsi))
        nyu=byu/(max(sqrt(bxu**2+byu**2+bzu**2),epsi))   
+       !! isotropic where B^2 < hc_bb_iso (as the explicit flux): x-faces n=(1,0), y-faces n=(0,1)
+       if(bxl**2+byl**2+bzl**2.lt.hc_bb_iso) then ; nxl=1.d0 ; nyl=0.d0 ; endif
+       if(bxr**2+byr**2+bzr**2.lt.hc_bb_iso) then ; nxr=1.d0 ; nyr=0.d0 ; endif
+       if(bxd**2+byd**2+bzd**2.lt.hc_bb_iso) then ; nxd=0.d0 ; nyd=1.d0 ; endif
+       if(bxu**2+byu**2+bzu**2.lt.hc_bb_iso) then ; nxu=0.d0 ; nyu=1.d0 ; endif
 
        te_xm=0.5d0*(te(i,j,k)+te(i-1,j,k))
        te_xp=0.5d0*(te(i,j,k)+te(i+1,j,k))
@@ -494,6 +522,8 @@ contains
        if(hc_type.eq.0) then   !(constant conductivity)
           te_xm25=1.d0 ; te_xp25=1.d0 ; te_ym25=1.d0 ; te_yp25=1.d0
        endif
+       te_xm25=te_xm25*hc_satf(i-1,j,k,1) ; te_xp25=te_xp25*hc_satf(i,j,k,1)
+       te_ym25=te_ym25*hc_satf(i,j-1,k,2) ; te_yp25=te_yp25*hc_satf(i,j,k,2)
     
        bxxl=-eta*te_xm25*nxl*nxl/dxc(i)/dx(i-1)
        bxxr=-eta*te_xp25*nxr*nxr/dxc(i)/dx(i)
@@ -1267,6 +1297,59 @@ contains
     !         + (1.d0-g_lim0) * flux_sat(:,:,:,3)       
     ! end select
 
+    !! Saturation (Cowie & McKee 1977, hc_sat = phi > 0): F -> F/(1 + q/q_sat), with q the
+    !! field-aligned flux at the face (|grad T| where conduction is isotropic) and
+    !!   q_sat = phi 0.4 (2 k T/(pi m_e))^(1/2) n_e k T
+    !!         = phi 0.4 sqrt((2/pi)(m_p/m_e) te/(2 gm)) rho te/(2 gm)   (code units,
+    !! te = gm p/rho = 2T/T0, n_e = n_H: fully ionised hydrogen). The factors are kept in
+    !! hc_satf for the implicit matrices.
+    hc_satf=1.d0
+    if(hc_sat.gt.0.d0) then
+       do n=1,ndim
+          select case(n)
+          case(1)
+             do k=1,kx; do j=1,jx; do i=1,ix-1
+                temp1(i,j,k)=0.5d0*(te(i,j,k)+te(i+1,j,k)) ; temp2(i,j,k)=0.5d0*(ro(i,j,k)+ro(i+1,j,k))
+             enddo; enddo; enddo
+             temp1(ix,:,:)=te(ix,:,:) ; temp2(ix,:,:)=ro(ix,:,:)
+             if(ndim.eq.1) then
+                ratio_flux=kc_xs*abs(dtedx)
+             else
+                where(coef_hc(:,:,:,1,1).ge.1.d0)
+                   ratio_flux=kc_xs*sqrt(dtedx**2+dtedy_xs**2)
+                elsewhere
+                   ratio_flux=kc_xs*abs(nbx_int(:,:,:,1)*dtedx+nby_int(:,:,:,1)*dtedy_xs)
+                end where
+                if(ndim.ge.3) ratio_flux=sqrt(ratio_flux**2+(kc_xs*nbz_int(:,:,:,1)*dtedz_xs)**2)
+             endif
+          case(2)
+             do k=1,kx; do j=1,jx-1; do i=1,ix
+                temp1(i,j,k)=0.5d0*(te(i,j,k)+te(i,j+1,k)) ; temp2(i,j,k)=0.5d0*(ro(i,j,k)+ro(i,j+1,k))
+             enddo; enddo; enddo
+             temp1(:,jx,:)=te(:,jx,:) ; temp2(:,jx,:)=ro(:,jx,:)
+             where(coef_hc(:,:,:,2,2).ge.1.d0)
+                ratio_flux=kc_ys*sqrt(dtedy**2+dtedx_ys**2)
+             elsewhere
+                ratio_flux=kc_ys*abs(nbx_int(:,:,:,2)*dtedx_ys+nby_int(:,:,:,2)*dtedy)
+             end where
+          case(3)
+             do k=1,kx-1
+                temp1(:,:,k)=0.5d0*(te(:,:,k)+te(:,:,k+1)) ; temp2(:,:,k)=0.5d0*(ro(:,:,k)+ro(:,:,k+1))
+             enddo
+             temp1(:,:,kx)=te(:,:,kx) ; temp2(:,:,kx)=ro(:,:,kx)
+             where(coef_hc(:,:,:,3,3).ge.1.d0)
+                ratio_flux=kc_zs*sqrt(dtedz**2+dtedx_zs**2+dtedy_zs**2)
+             elsewhere
+                ratio_flux=kc_zs*abs(nbx_int(:,:,:,3)*dtedx_zs+nby_int(:,:,:,3)*dtedy_zs+nbz_int(:,:,:,3)*dtedz)
+             end where
+          end select
+          temp1=max(temp1,tiny)
+          kc_sat=hc_sat*0.4d0*sqrt(2.d0/acos(-1.d0)*1836.15267343d0*temp1/(2.d0*gm)) &
+               *max(temp2,tiny)*temp1/(2.d0*gm)
+          hc_satf(:,:,:,n)=1.d0/(1.d0+ratio_flux/kc_sat)
+          flux_hc(:,:,:,n)=flux_hc(:,:,:,n)*hc_satf(:,:,:,n)
+       enddo
+    endif
     flux_hc_net = flux_hc !! for test
     !    flux_hc_net = flux_sat !! for test    
     

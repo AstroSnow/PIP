@@ -66,7 +66,8 @@ use HDF5
   integer,save :: flag_rad,flag_photo_heating
   double precision,save :: rad_temp
   double precision,save :: rad_dil=1.d0 !dilution factor W of the radiation field J = W*B_nu(rad_temp)
-  double precision,save :: hc_tol=1.d-5 !relative residual of the implicit conduction iterations
+  double precision,save :: hc_tol=1.d-10 !relative residual of the implicit conduction iterations
+  double precision,save :: hc_sat=1.d0 !heat-flux saturation (Cowie & McKee 1977) factor phi, 0: off
   double precision,allocatable,save::GM_rec_rad(:,:,:),Gm_ion_rad(:,:,:),radrat(:,:,:,:,:),rad_cooling_h(:,:)
 
 !for coordinate system
