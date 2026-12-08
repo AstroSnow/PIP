@@ -1,0 +1,106 @@
+#!/bin/bash
+#=====================================================================================
+# 2D double-current-sheet reconnection with radiative losses (flag_ini=sprec_nei):
+# four runs at 1024^2 on one machine (written for tonkotsu.ex.ac.uk).
+#
+#   ideal : ideal gas (fully ionised H+He, fixed mu), CHIANTI H+He loss curve
+#   eqchi : equilibrium ionisation (feedback EOS + ionisation energy), CHIANTI curve
+#   eqnei : equilibrium ionisation, equilibrium loss curve of the PIP NEI atomic model
+#   nei   : non-equilibrium ionisation, losses from the NEI rates (self-consistent)
+#
+# Common set-up: x,y in [-10,10] L0 (L0 = 100 km), doubly periodic; force-free sheets
+# at y = +-5 L0 (half-width 0.1 L0), seeded (eps = 1e-3); n_H = 1e17 m^-3, T_init = 1e4 K
+# (beta = 0.1 of the equilibrium gas; the ideal-gas run has the same T, n_H and B, so
+# beta ~0.21); H (5 levels + continuum) and He; no radiation field (flag_rad=2,
+# rad_dil=0: spontaneous emission only); fixed heating = initial loss (nei_heat_eq=1);
+# uniform resistivity eta_0 = 1e-4; HLLD, 2nd order; t0 = L0/V0 = 2.72 s.
+# CHIANTI curve: atomic/radloss_h_he_ext.dat (CHIANTI 11, extended below 1e4 K with
+# the NEI-model curve); NEI-model curve: atomic/radloss_nei_h_he.dat.
+#
+# Usage:   bash sprec_reconnection.sh            (build, then start all four runs)
+# Options (environment variables):
+#   NP=64 MPIX=8 MPIY=8   MPI ranks per run (MPIX*MPIY must equal NP)
+#   N=1024                grid points per direction
+#   TEND=60 DTOUT=1       end time and output interval [t0 = 2.72 s]
+#   CASES="ideal eqchi eqnei nei"   which runs
+#   MODE=parallel         parallel (all at once, 4*NP ranks) or serial (one after another)
+#   RUNS=$PWD/sprec_runs  where the run folders go
+#   SRC=$PWD/PIP_sprec_src  where the code is cloned and built
+#   COMMIT=d553679        code version (branch nei)
+#   MPIRUN=mpirun         MPI launcher
+# Existing run folders are never overwritten: a case whose folder exists is skipped.
+# Estimated cost (ideal scaling from 128^2 tests): ~1.5 h (ideal, nei) and ~6 h
+# (eqchi, eqnei) on 64 ranks each; output ~170 MB per snapshot per run.
+#=====================================================================================
+set -e
+REPO=${REPO:-https://github.com/AstroSnow/PIP.git}
+COMMIT=${COMMIT:-d553679}
+SRC=${SRC:-$PWD/PIP_sprec_src}
+RUNS=${RUNS:-$PWD/sprec_runs}
+NP=${NP:-64}; MPIX=${MPIX:-8}; MPIY=${MPIY:-8}
+N=${N:-1024}; TEND=${TEND:-60}; DTOUT=${DTOUT:-1}
+CASES=${CASES:-"ideal eqchi eqnei nei"}
+MODE=${MODE:-parallel}
+MPIRUN=${MPIRUN:-mpirun}
+
+for c in git make h5pfc python3 $MPIRUN; do
+  command -v $c >/dev/null || { echo "missing: $c (load the compiler/HDF5/MPI modules first)"; exit 1; }
+done
+[ $((MPIX*MPIY)) -eq $NP ] || { echo "MPIX*MPIY ($MPIX*$MPIY) must equal NP ($NP)"; exit 1; }
+
+#---- code: clone (or update) and build the pinned version of branch nei
+if [ ! -d "$SRC/.git" ]; then
+  git clone -b nei "$REPO" "$SRC"
+fi
+cd "$SRC"
+git fetch -q origin
+git checkout -q "$COMMIT"
+make -r > build.log 2>&1 || { echo "build failed: $SRC/build.log"; exit 1; }
+[ -x a.out ] || { echo "no executable"; exit 1; }
+echo "built PIP $(git log --oneline -1)"
+
+#---- settings: the repository setting.txt with the overrides of each case
+mkset() {   # mkset outfile key=value ...
+  python3 - "$SRC/setting.txt" "$@" <<'PY'
+import sys, re
+src = open(sys.argv[1]).read().splitlines(); out = sys.argv[2]
+kv = dict(a.split('=', 1) for a in sys.argv[3:]); seen = set(); lines = []
+for line in src:
+    m = re.match(r'^([^:]*):([A-Za-z0-9_]+)(;.*)?$', line)
+    if m and m.group(2) in kv:
+        line = '%s:%s%s' % (kv[m.group(2)], m.group(2), m.group(3) or ''); seen.add(m.group(2))
+    lines.append(line)
+for k, v in kv.items():
+    if k not in seen: lines.append('%s:%s;added' % (v, k))
+open(out, 'w').write('\n'.join(lines) + '\n')
+PY
+}
+COMMON="flag_ini=sprec_nei flag_eqs=MHD ndim=2 ix=$N jx=$N kx=1 mpi_x=$MPIX mpi_y=$MPIY mpi_z=1
+ flag_sch=0 flag_hll=2 s_order=2 flag_time=0 safety=0.4 flag_divb=1 flag_resi=1 eta_0=1.0e-4
+ flag_heat=0 flag_grav=0 flag_visc=0 flag_IR=0 flag_restart=-1
+ flag_nei=1 nei_elements=he nlevels=5 beta=0.1 T_norm=9.7254e4 n_norm=1.0e17 L_norm=1.0e5
+ flag_rad=2 rad_dil=0.0 nei_heat_eq=1 debug_parameter=1.0e-3 tend=$TEND dtout=$DTOUT"
+declare -A CASE
+CASE[ideal]="flag_nei_fb=0 cool_file=atomic/radloss_h_he_ext.dat"
+CASE[eqchi]="flag_nei_fb=1 nei_eqmode=1 cool_file=atomic/radloss_h_he_ext.dat"
+CASE[eqnei]="flag_nei_fb=1 nei_eqmode=1 cool_file=atomic/radloss_nei_h_he.dat"
+CASE[nei]="flag_nei_fb=1 nei_eqmode=0 cool_file=none"
+
+mkdir -p "$RUNS"
+pids=""
+for c in $CASES; do
+  [ -n "${CASE[$c]}" ] || { echo "unknown case $c"; exit 1; }
+  d="$RUNS/sprec_${c}_N$N"
+  if [ -e "$d" ]; then echo "$d exists: skipped (never overwritten)"; continue; fi
+  mkdir -p "$d/out"
+  ln -s "$SRC/atomic" "$d/atomic"; ln -s "$SRC/atmos" "$d/atmos"; ln -s "$SRC/expintcalc" "$d/expintcalc"
+  mkset "$d/setting.txt" $COMMON ${CASE[$c]} outdir="$d/out/" indir="$d/out/"
+  echo "$(git -C "$SRC" log --oneline -1)" > "$d/code_version.txt"
+  echo "starting $c in $d ($NP ranks)"
+  if [ "$MODE" = serial ]; then
+    (cd "$d" && $MPIRUN -np $NP "$SRC/a.out" > log.txt 2>&1); echo "$c finished: $?"
+  else
+    (cd "$d" && nohup $MPIRUN -np $NP "$SRC/a.out" > log.txt 2>&1 &)
+  fi
+done
+[ "$MODE" = serial ] || echo "runs started in the background; follow with: tail -f $RUNS/sprec_*_N$N/log.txt"
