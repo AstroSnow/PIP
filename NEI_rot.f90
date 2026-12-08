@@ -89,6 +89,9 @@ module NEI_rot
 
   double precision,parameter :: kboltz=1.380649d-23, m_proton=1.67262192d-27
   double precision,parameter :: eV=1.602176634d-19
+  !! hydrogen level energies below the continuum [eV] (NIST), the same as the rates in
+  !! PIP_rot (get_col_ion_coeff, get_radrat_fixed, set_LTE_saha)
+  double precision,parameter :: h_Elev_eV(5)=[13.598433d0,3.399608d0,1.510937d0,0.849902d0,0.543937d0]
   double precision,parameter :: hplanck=6.62607015d-34, clight=299792458.d0, m_elec=9.1093837015d-31
   double precision,parameter :: eps_0=8.8541878128d-12, pi_c=3.14159265358979323846d0
   !! Rates are evaluated at T >= nei_T_floor: the collisional tables
@@ -184,7 +187,7 @@ contains
     nei_t0=L0/nei_v0
     allocate(nei_eps_code(nz))
     !! same level energies as get_col_ion_coeff / IRgetionpot
-    Eion=[13.6d0,3.4d0,1.51d0,0.85d0,0.54d0]
+    Eion=h_Elev_eV
     do k=1,n_levels
        nei_eps_code(k)=(Eion(1)-Eion(k))*eV/(gm*kboltz*T0)
     enddo
@@ -539,7 +542,7 @@ contains
     if(rad_field.ge.2) call nei_read_spectrum
     allocate(nei_Tc(ix,jx,kx)) ; nei_Tc=nei_T_floor
     !! ---- hydrogen ----
-    h_Eb=[13.6d0,3.4d0,1.51d0,0.85d0,0.54d0]/13.6d0*2.18d-18
+    h_Eb=h_Elev_eV*eV
     do n=1,5
        h_g(n)=2.d0*dble(n)**2
     enddo

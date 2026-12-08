@@ -102,6 +102,10 @@ contains
     if (flag_IR.eq.0) return    
     allocate(Gm_rec(ix,jx,kx),Gm_ion(ix,jx,kx))
     if (flag_rad .ge. 2) allocate(Gm_rec_rad(ix,jx,kx),Gm_ion_rad(ix,jx,kx))
+    ! The ionisation potential loss is used by cfl_pip_ir and source_PIP for every IR type with
+    ! flag_IR_type = 0, so allocate it here (it was previously only allocated for the n-level model)
+    if (.not.allocated(ion_pot)) allocate(ion_pot(ix,jx,kx))
+    ion_pot=0.0d0
     IR_type=flag_IR
   end subroutine initialize_IR
 
@@ -129,6 +133,7 @@ contains
     double precision,intent(inout)::U_h(ix,jx,kx,nvar_h),U_m(ix,jx,kx,nvar_m)
     double precision Te_n(ix,jx,kx),Te_p(ix,jx,kx),Te_e(ix,jx,kx)
     double precision xi_n_tmp(ix,jx,kx)
+    logical,save::ir4_setup_done=.false. ! case 4 one-off set-up, done on the first call (also after a restart)
     double precision :: gm_ion_temp(ix,jx,kx),gm_rec_temp(ix,jx,kx)
     double precision Te_0
     integer:: ierr
@@ -250,7 +255,8 @@ contains
 		stop
 	endif
 
-    if(nout .eq. 0 .and. flag_restart.eq.-1) then
+    if(.not.ir4_setup_done) then
+      ir4_setup_done=.true.
 
 !        allocate(expinttab(4,10000)) !table for the exponential integral table
 !        call expintread
@@ -276,10 +282,10 @@ print*,'n_e',minval(U_m(:,:,:,1)*n0/n0fac),maxval(U_m(:,:,:,1)*n0/n0fac),n0
         !allocate(Nexcite(ix,jx,kx,6)) !Allocate the fractional array (allocated in IC)
 print*,Gm_rec_ref,my_RANK,T0,n0
         !get the arbitraty heating
-        allocate(arb_heat(ix,jx,kx))
-		allocate(ion_pot(ix,jx,kx))
-		allocate(heat_photon(ix,jx,kx))
-                allocate(cool_photon(ix,jx,kx))
+        if (.not.allocated(arb_heat)) allocate(arb_heat(ix,jx,kx))
+		if (.not.allocated(ion_pot)) allocate(ion_pot(ix,jx,kx))
+		if (.not.allocated(heat_photon)) allocate(heat_photon(ix,jx,kx))
+                if (.not.allocated(cool_photon)) allocate(cool_photon(ix,jx,kx))
 		call read_rad_cooling_hydrogen(flag_rad)
 		
         call IRgetionpot(U_h(:,:,:,1),Te_p,ion_pot,heat_photon,cool_photon) 
@@ -412,8 +418,8 @@ print*,Gm_rec_ref,my_RANK,T0,n0
     gweight(5)=50.d0 !4th level excitation
     gweight(6)=1.d0 !Ionised hydrogen
 !print*,Telec
-    Eion=[13.6d0,3.4d0,1.51d0,0.85d0,0.54d0,0.0d0] !in eV
-    Eion=Eion/13.6d0*2.18e-18 !Convert to joules (to be dimensionally correct)
+    Eion=[13.598433d0,3.399608d0,1.510937d0,0.849902d0,0.543937d0,0.0d0] !in eV (NIST; was 13.6/n**2 rounded)
+    Eion=Eion*1.602176634d-19 !Convert to joules (exact elementary charge; was 2.18e-18 J per 13.6 eV)
 
     rn(1)=0.45d0 !Equation 31
     rn(2)=1.94d0*2.d0**(-1.57d0) !Equation 32
@@ -715,8 +721,8 @@ endif
     !collisional and radiative rates have the same Saha-Boltzmann equilibrium), and
     !the transition frequencies [Hz] from them (lines l->u; index 6: edge of level n).
     !(They were vacuum wavelengths before; the frequencies change by at most 0.7%.)
-    E=[13.6d0,3.4d0,1.51d0,0.85d0,0.54d0,0.0d0]
-    E=E/13.6d0*2.18d-18
+    E=[13.598433d0,3.399608d0,1.510937d0,0.849902d0,0.543937d0,0.0d0] !NIST ionisation energies [eV], as get_col_ion_coeff
+    E=E*1.602176634d-19
     nuarr=0.d0
     do ii=1,5
        do jj=ii+1,5
@@ -1208,7 +1214,7 @@ enddo
   double precision::photo_ion_excess(6),T_e_local,dT_photon_cool_table
   integer:: i,j,k,ii,tab_loc
 
-Eev=[13.6,3.4,1.51,0.85,0.54,0.0]
+Eev=[13.598433d0,3.399608d0,1.510937d0,0.849902d0,0.543937d0,0.0d0] !NIST, as get_col_ion_coeff
 
 ieloss(:,:,:)=0.d0
 iegain(:,:,:)=0.d0
@@ -1283,7 +1289,8 @@ enddo
     !Photon energy transfer terms
     if (flag_photo_heating .eq. 1) then
         !if(abs(Trad-6000.0) .gt. 1.0) stop
-        photo_ion_excess=[14.08,3.84,1.91,1.20,0.85,0.00]-Eev !Based on Trad=5777K 
+        photo_ion_excess=[0.4813d0,0.4451d0,0.4016d0,0.3534d0,0.3079d0,0.0d0] !mean photon energy above threshold [eV], Trad = 5777 K, NIST energies
+        !(as the SAMS n-level model, photoionisation_excess_eV; was [14.08,3.84,1.91,1.20,0.85]-Eev with the rounded energies)
         !print*,photo_ion_excess(1:n_levels+1)
         
         !photo_heat(:,:,:)=0.d0
@@ -1298,8 +1305,11 @@ enddo
         dT_photon_cool_table=rad_cooling_h(3,1)-rad_cooling_h(2,1)
         do k=1,kx;do j=1,jx;do i=1,ix
             T_e_local=dlog10(Te_p(i,j,k)*T0/tfac) !Temperature in Kelvin
+            !kept inside the table (outside it the run stopped with an index out of range)
+            T_e_local=min(max(T_e_local,rad_cooling_h(1,1)),rad_cooling_h(size(rad_cooling_h,1),1))
             !print*,'Temperature,dim in log10',T_e_local,dT_photon_cool_table,rad_cooling_h(1,1)
             tab_loc=1+floor((T_e_local-rad_cooling_h(1,1))/dT_photon_cool_table)
+            tab_loc=min(max(tab_loc,1),size(rad_cooling_h,1)-1)
             !print*,tab_loc,rad_cooling_h(tab_loc,1),T_e_local,rad_cooling_h(tab_loc+1,1)
             do ii=1,n_levels
                 photo_cool(i,j,k)=photo_cool(i,j,k)+(rad_cooling_h(tab_loc,ii+1)+(T_e_local-rad_cooling_h(tab_loc,1))*&
@@ -1612,8 +1622,8 @@ end subroutine read_rad_cooling_hydrogen
   double precision::Eion(6)
   integer::i
     !Ionisation energies
-    Eion=[13.6,3.4,1.51,0.85,0.54,0.0] !in eV
-    Eion=Eion/13.6*2.18e-18 !Convert to joules (to be dimensionally correct)
+    Eion=[13.598433d0,3.399608d0,1.510937d0,0.849902d0,0.543937d0,0.0d0] !in eV (NIST; was 13.6/n**2 rounded)
+    Eion=Eion*1.602176634d-19 !Convert to joules (exact elementary charge; was 2.18e-18 J per 13.6 eV)
     nstates(n_levels+1)=electron_n
     do i=1,n_levels
         !n_p/n_i = (2 g_p/g_i)/n_e (2 pi m_e k T/h^2)^(3/2) exp(-E_i/kT), g_p=1, g_i=2 i^2.

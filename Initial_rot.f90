@@ -40,6 +40,9 @@ contains
 
     !set initial coordinates and physical variables
     if(flag_restart.ge.0) then
+       ! n-level model: the populations, rate tables and reference fractions are set only by the initial
+       ! condition, so run it first; restart then overwrites the state, including the populations
+       if(trim(flag_ini).eq.'shock_tube_ion') call shock_tube_ion
        call restart
        call set_dsc
        start_t=time

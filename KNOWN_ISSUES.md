@@ -40,8 +40,8 @@ Fixed issues are in the git history; this file lists what is still open.
   ground-state ionisation below 2500 K, 2e-3 at 4000-8000 K, 5e-4 at
   0.8-2e4 K and 8e-5 above (excitation rates: ~1e-5). Physically negligible,
   but it is the accuracy limit of the rate table (`nei_tab=1`).
-- Single-precision constants in the existing rate code (`2.18e-18`, `1.0e14`)
-  limit the agreement with Saha-Boltzmann to ~1e-6.
+- Single-precision constants in the rate code (`1.0e14`) limit the agreement
+  with Saha-Boltzmann to ~1e-6.
 
 - **Element rate tables come from the CHIANTI IDL routines, not ChiantiPy.**
   `atomic/<el>_rates.dat` are generated with `atomic/make_rates.sh` (IDL,
@@ -77,12 +77,31 @@ Fixed issues are in the git history; this file lists what is still open.
 
 ## n-level PIP model
 
-- `Solver_rot.f90` calls `hydrogen_excitation_update(dt_sub,...)` at every
-  RK stage and updates `Nexcite` in place, so one step integrates sum(dt_sub)
-  (1.5 dt for t_order=2); it is also not called in the SSPRK branch.
-- `Nexcite`, `colrat` and `nexcite0` are not restored on restart.
+- `hydrogen_excitation_update` is not called in the SSPRK branch of
+  `time_integral` (`flag_time=1`), so the level populations do not evolve there.
+  (In the RK branch every stage now starts from the populations at the start of
+  the step; they were advanced over 1.5 dt per step with t_order=2.)
+- The level populations (`Nexcite`) are advected non-conservatively (v.grad N
+  with the central `derivative`), without the artificial diffusion of the
+  conserved variables (SLW), then clipped at 1e-16 and rescaled to the neutral
+  density: sharp population gradients ring, and each level is not conserved.
+- On a restart the populations are read back, but the divergence-cleaning
+  potential psi is not saved, so it restarts at 0 (agreement ~1e-9 after one
+  output interval).
+- The radiative rates (`get_radrat_fixed`, flag_rad>=2) are recomputed in every
+  cell twice per step, with exponential-integral series, although
+  photoionisation and the line rates depend only on rad_temp: a radiative
+  n-level run costs ~15 times a collisional one per unit time.
 - `PIP_rot.f90` `source_PIP` declares `U_h0(ix,jx,kx,nvar_m)` (should be
   `nvar_h`); harmless at present because only indices 1-5 are used.
+- The direct evaluation of the collisional ionisation rates
+  (`get_col_ion_coeff`, exponential integrals from `expintcalc/colexp.dat`)
+  has numerical noise: the scatter of ln R about a smooth fit is ~1e-2 for
+  ground-state ionisation below 2500 K, 2e-3 at 4000-8000 K, 5e-4 at
+  0.8-2e4 K and 8e-5 above (excitation rates: ~1e-5). Physically negligible.
+- Single-precision constants in the rate code (`1.0e14`) limit the agreement
+  of the level populations with Saha-Boltzmann to ~1e-6. (The level energies
+  are now the NIST values converted with the exact elementary charge.)
 
 ## Other
 
