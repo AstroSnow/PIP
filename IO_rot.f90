@@ -21,7 +21,7 @@ module io_rot
        dimsFile, dimsMem, start_stop, hdf5_offset, neighbor, ig, ion_pot,colrat,radrat,&
        n_levels,flag_photo_heating,heat_photon,cool_photon
   use mpi_rot,only:end_mpi
-  use NEI_rot,only:nei_diagnostics,nei_complete,nei_rad_on
+  use NEI_rot,only:nei_diagnostics,nei_complete,nei_rad_on,nei_cool_on,nei_cool_diag
   use NEI_elements,only:n_el,el_off,el_nst,nei_stage_name
   use IOT_rot,only:initialize_IOT,get_next_output
   use Util_rot,only:get_word,get_value_integer
@@ -298,7 +298,11 @@ contains
         end if
       enddo
       if(flag_nei.ge.1) then  !NEI diagnostics: T [K] and n_e [m^-3] (not read on restart)
-        if(nei_rad_on()) then
+        if(nei_cool_on()) then
+          call nei_diagnostics(U_m,nei_T_out,nei_ne_out)
+          call nei_cool_diag(U_m,nei_Q_out)
+          call write_3D_array("Q_nei", nei_Q_out)   !table losses -n_e n_H Lambda [W m^-3]
+        else if(nei_rad_on()) then
           call nei_diagnostics(U_m,nei_T_out,nei_ne_out,nei_Q_out)
           call write_3D_array("Q_nei", nei_Q_out)   !radiative source [W m^-3]
         else

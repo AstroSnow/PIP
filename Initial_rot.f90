@@ -151,6 +151,10 @@ contains
           call nei_atmos
        case('hc_sine')
           call hc_sine
+       case('nei_tscan')
+          call nei_tscan
+       case('sprec_nei')
+          call sprec_nei
        case('smooth_adv')
           call smooth_adv
        case('riemann1d')

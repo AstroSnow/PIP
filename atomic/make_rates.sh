@@ -9,4 +9,4 @@ CH=${2:-/media/snow/store21/CHIANTI_11}
 here=$(cd "$(dirname "$0")" && pwd)
 export XUVTOP=$CH/dbase
 cd "$here"
-IDL_PATH="+$here:+$CH/pro:<IDL_DEFAULT>" idl -quiet -e "defsysv,'!xuvtop',getenv('XUVTOP') & defsysv,'!abund_file','' & defsysv,'!ioneq_file','' & make_rates,'$el'"
+IDL_PATH="+$here:+$CH/pro:<IDL_DEFAULT>" idl -quiet -e "defsysv,'!xuvtop',getenv('XUVTOP') & defsysv,'!abund_file','$CH/dbase/abundance/archive/sun_photospheric_2007_grevesse.abund' & defsysv,'!ioneq_file','$CH/dbase/ioneq/chianti.ioneq' & make_rates,'$el'"

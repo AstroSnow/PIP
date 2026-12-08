@@ -76,16 +76,17 @@ module NEI_rot
 !====================================================================
   use globalvar,only:ix,jx,kx,nvar_m,gm,T0,n0,L0,n_levels,n_tracer,i_tr0,&
        flag_nei,flag_nei_fb,nei_order,nei_tab,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
-       pr_lim,he_abund,rad_dil,rad_field,rad_spec_file,nei_heat_eq
+       pr_lim,he_abund,rad_dil,rad_field,rad_spec_file,nei_heat_eq,cool_file,nei_eqmode
   use NEI_elements,only:n_el,el_sym,el_Z,el_mass,el_nst,el_off,el_A,nei_abund_setting
   use PIP_rot,only:get_col_ion_coeff,expintread,expint1_scaled
   use Boundary_rot,only:PIPbnd
+  use MPI_rot,only:mpi_double_interface
   implicit none
   private
   public :: initialize_nei,nei_update,nei_set_equilibrium,nei_set_equilibrium_T,&
        nei_diagnostics,nei_rates,nei_complete,nei_dt_pending,nei_electrons_per_H,&
        nei_T_fullion,nei_p_factor,nei_p_fullion,nei_rho_c,&
-       nei_t0,nei_v0,nei_T_floor,nei_eps_code,nei_rad_on
+       nei_t0,nei_v0,nei_T_floor,nei_eps_code,nei_rad_on,nei_cool_on,nei_cool_diag
 
   double precision,parameter :: kboltz=1.380649d-23, m_proton=1.67262192d-27
   double precision,parameter :: eV=1.602176634d-19
@@ -164,8 +165,17 @@ module NEI_rot
   !! fixed heating (nei_heat_eq=1, with rad_fb): -Q of the initial state (code units),
   !! set at the first reaction step, so that the initial state is in energy balance
   double precision,allocatable,save :: nei_Hfix(:,:,:)
+  !! table cooling (cool_file, passive runs): log10 T, log10 Lambda [W m^3], n_e/n_H;
+  !! fixed heating (code units)
+  logical,save :: cool_on=.false.
+  integer,save :: cl_n=0
+  double precision,allocatable,save :: cl_lgT(:),cl_lgL(:),cl_ne(:),cool_H(:,:,:)
 
 contains
+
+  logical function nei_cool_on()
+    nei_cool_on=cool_on
+  end function nei_cool_on
 
   logical function nei_rad_on()
     nei_rad_on=rad_on
@@ -232,6 +242,7 @@ contains
     call expintread
     if(nei_tab.ge.1) call nei_build_table
     call nei_rad_init
+    call nei_cool_init
     if(flag_mpi.eq.0 .or. my_rank.eq.0) then
        print*,'NEI hydrogen: levels (bound + continuum) =',nh,' tracers from index',i_tr0
        do e=1,n_el
@@ -1225,7 +1236,15 @@ contains
     integer::nsub,isub
     logical::ok
     if(flag_nei.le.0) return
+    if(nei_eqmode.ge.1) then
+       !! equilibrium ionisation: table losses/heating, then the equilibrium at the same
+       !! thermal + ionisation energy (no rate equations, no radiative source Q)
+       if(cool_on) call nei_cool_step(U,dt)
+       call nei_equilibrate(U)
+       return
+    endif
     if(rad_fb .and. nei_heat_eq.ge.1 .and. .not.allocated(nei_Hfix)) call nei_set_heating(U)
+    if(cool_on) call nei_cool_step(U,dt)
     nsub=1
     do
        Utmp=U
@@ -1243,6 +1262,209 @@ contains
     enddo
     U=Utmp
   end subroutine nei_update
+
+  !! ===================== Table radiative cooling (cool_file) =====================
+  !! For passive NEI runs (flag_nei_fb=0): optically thin losses from an equilibrium loss
+  !! curve, n_e n_H Lambda(T) with n_e/n_H(T) from the same table (atomic/radloss_*.dat:
+  !! log10T Lambda[W m^3] ... n_e/n_H), T from the passive (fully ionised) equation of
+  !! state; minus a fixed heating equal to the initial loss when nei_heat_eq=1. Lambda is
+  !! interpolated linearly in log10 Lambda vs log10 T, and is 0 below the table.
+  subroutine nei_cool_init
+    character(len=512)::line
+    double precision::v(6)
+    integer::u,ios,n
+    cool_on=.false.
+    if(len_trim(cool_file).eq.0 .or. trim(cool_file).eq.'none') return
+    if(flag_nei_fb.ge.1 .and. nei_eqmode.le.0) then
+       print*,'NEI: cool_file (table cooling) is for passive (flag_nei_fb=0) or equilibrium (nei_eqmode=1) runs;'
+       print*,'     with non-equilibrium feedback use the self-consistent losses (flag_rad=2)'
+       stop
+    endif
+    open(newunit=u,file=trim(cool_file),status='old',action='read',iostat=ios)
+    if(ios.ne.0) then
+       print*,'NEI: cannot open cool_file ',trim(cool_file)
+       stop
+    endif
+    n=0
+    do
+       read(u,'(a)',iostat=ios) line
+       if(ios.ne.0) exit
+       if(line(1:1).eq.'#' .or. len_trim(line).eq.0) cycle
+       n=n+1
+    enddo
+    allocate(cl_lgT(n),cl_lgL(n),cl_ne(n))
+    rewind(u)
+    n=0
+    do
+       read(u,'(a)',iostat=ios) line
+       if(ios.ne.0) exit
+       if(line(1:1).eq.'#' .or. len_trim(line).eq.0) cycle
+       read(line,*) v
+       if(n.gt.0) then
+          if(v(1).le.cl_lgT(n)) cycle      !(strictly increasing temperatures)
+       endif
+       n=n+1
+       cl_lgT(n)=v(1) ; cl_lgL(n)=log10(max(v(2),1.d-300)) ; cl_ne(n)=v(6)
+    enddo
+    close(u)
+    cl_n=n
+    cool_on=.true.
+    if(flag_mpi.eq.0 .or. my_rank.eq.0) print'(a,a,a,i5,a,f6.3,a,f6.3)',' NEI: table cooling from ',trim(cool_file),&
+         ',',cl_n,' points, log T',cl_lgT(1),' -',cl_lgT(cl_n)
+  end subroutine nei_cool_init
+
+  !! net cooling rate n_e n_H Lambda(T) [W m^-3] for n_H [m^-3] and T [K]
+  double precision function cool_loss(nhc,Tk)
+    double precision,intent(in)::nhc,Tk
+    double precision::lt,w
+    integer::m
+    cool_loss=0.d0
+    if(Tk.le.0.d0) return
+    lt=log10(Tk)
+    if(lt.lt.cl_lgT(1)) return
+    if(lt.ge.cl_lgT(cl_n)) then
+       cool_loss=nhc*nhc*cl_ne(cl_n)*10.d0**cl_lgL(cl_n)
+       return
+    endif
+    m=1
+    do while(cl_lgT(m+1).lt.lt)
+       m=m+1
+    enddo
+    w=(lt-cl_lgT(m))/(cl_lgT(m+1)-cl_lgT(m))
+    cool_loss=nhc*nhc*((1.d0-w)*cl_ne(m)+w*cl_ne(m+1))*10.d0**((1.d0-w)*cl_lgL(m)+w*cl_lgL(m+1))
+  end function cool_loss
+
+  !! advance the thermal energy over dt: d eth/dt = H_fix - n_e n_H Lambda(T) (code units),
+  !! RK2 substeps limiting the relative temperature change per substep to 5%
+  subroutine nei_cool_step(U,dt)
+    double precision,intent(inout)::U(ix,jx,kx,nvar_m)
+    double precision,intent(in)::dt
+    double precision::eth(ix,jx,kx),ql,e0,e1,em,tl,h,tk,fac,cfac,r1,r2,nhc,hf,cfa(ix,jx,kx)
+    integer::i,j,k,nsub,m_sub
+    call nei_eth(U,eth)
+    !! T = cfac * eth/rho [K] (passive EOS: N = nfull; feedback: N = 1+asum+q of the
+    !! current state, frozen during the step); W m^-3 -> code: t0/(n0 mfac gm k T0)
+    cfac=T0*gm*(gm-1.d0)*mfac/nfull
+    call nei_cool_cfac(U,cfa)
+    fac=nei_t0/(n0*mfac*gm*kboltz*T0)
+    if(.not.allocated(cool_H)) then
+       allocate(cool_H(ix,jx,kx)) ; cool_H=0.d0
+       if(nei_heat_eq.ge.1) then
+          do k=1,kx; do j=1,jx; do i=1,ix
+             cool_H(i,j,k)=cool_loss(U(i,j,k,1)*n0,cfa(i,j,k)*eth(i,j,k)/U(i,j,k,1))*fac
+          enddo; enddo; enddo
+          if(flag_mpi.eq.0 .or. my_rank.eq.0) print'(a,es11.4,a)',' NEI: fixed heating = initial table loss, ',&
+               maxval(cool_H)/fac,' W m^-3 (rank 0 max)'
+       endif
+    endif
+    do k=1,kx; do j=1,jx; do i=1,ix
+       nhc=U(i,j,k,1)*n0 ; hf=cool_H(i,j,k) ; cfac=cfa(i,j,k)
+       e0=eth(i,j,k)
+       tk=cfac*e0/U(i,j,k,1)
+       ql=cool_loss(nhc,tk)*fac
+       !! number of substeps: |rate| dt <= 0.05 eth
+       nsub=max(1,min(100000,ceiling(abs(hf-ql)*dt/(0.05d0*max(e0,1.d-300)))))
+       h=dt/dble(nsub)
+       e1=e0
+       do m_sub=1,nsub
+          r1=hf-cool_loss(nhc,cfac*e1/U(i,j,k,1))*fac
+          em=max(e1+h*r1,0.5d0*e1)
+          r2=hf-cool_loss(nhc,cfac*em/U(i,j,k,1))*fac
+          e1=max(e1+0.5d0*h*(r1+r2),0.5d0*e1)
+       enddo
+       U(i,j,k,5)=U(i,j,k,5)+(e1-e0)
+    enddo; enddo; enddo
+  end subroutine nei_cool_step
+
+  !! T = cfa * eth/rho [K]: cfa = T0 gm (gm-1) mfac/N with N = nfull (passive) or
+  !! 1+asum+q of the state (feedback); hydrogen only: the H-only expressions
+  subroutine nei_cool_cfac(U,cfa)
+    double precision,intent(in)::U(ix,jx,kx,nvar_m)
+    double precision,intent(out)::cfa(ix,jx,kx)
+    double precision::q(ix,jx,kx),eth(ix,jx,kx),Tr(ix,jx,kx)
+    call nei_electrons_per_H(U,q)
+    call nei_eth(U,eth)
+    call nei_T_raw(U(:,:,:,1),eth,q,Tr)
+    cfa=Tr*U(:,:,:,1)/max(eth,1.d-300)
+  end subroutine nei_cool_cfac
+
+  !! radiative source -n_e n_H Lambda [W m^-3] of the table (diagnostic; the fixed heating
+  !! is not included, as Q_nei of the self-consistent losses)
+  subroutine nei_cool_diag(U,Q)
+    double precision,intent(in)::U(ix,jx,kx,nvar_m)
+    double precision,intent(out)::Q(ix,jx,kx)
+    double precision::eth(ix,jx,kx),fac,cfa(ix,jx,kx)
+    integer::i,j,k
+    call nei_eth(U,eth)
+    call nei_cool_cfac(U,cfa)
+    fac=nei_t0/(n0*mfac*gm*kboltz*T0)
+    do k=1,kx; do j=1,jx; do i=1,ix
+       Q(i,j,k)=-cool_loss(U(i,j,k,1)*n0,cfa(i,j,k)*eth(i,j,k)/U(i,j,k,1))
+    enddo; enddo; enddo
+  end subroutine nei_cool_diag
+
+  !! Equilibrium ionisation (nei_eqmode=1, feedback): the ionisation state is set to the
+  !! statistical equilibrium (collisional + radiative rates) at the temperature T for
+  !! which the thermal + potential energy of each cell equals its present value E:
+  !!   eth(T) + rho epot(Z_eq(T)) = E,  eth(T) = T rho (1+asum+q_eq(T))/(T0 gm (gm-1) mfac)
+  !! (hydrogen only: the same with asum=0, mfac=1), by a secant iteration on T from the
+  !! present temperature. U(5) changes by eth(T) - eth.
+  subroutine nei_equilibrate(U)
+    double precision,intent(inout)::U(ix,jx,kx,nvar_m)
+    double precision::Ut(ix,jx,kx,nvar_m),Z(ix,jx,kx,nz),q(ix,jx,kx),ep(ix,jx,kx),eth0(ix,jx,kx)
+    double precision::E(ix,jx,kx),rho(ix,jx,kx),Ta(ix,jx,kx),Tb(ix,jx,kx),Fa(ix,jx,kx),Fb(ix,jx,kx),Tn(ix,jx,kx)
+    double precision::ethT(ix,jx,kx),cnorm,err,qw(ix,jx,kx)
+    integer::it
+    integer,parameter::itmax=60
+    rho=U(:,:,:,1)
+    call nei_eth(U,eth0)
+    call nei_get_X(U,Z)
+    call nei_epot(Z,ep)
+    E=eth0+rho*ep
+    cnorm=T0*gm*(gm-1.d0)*mfac
+    call nei_q(Z,q)
+    call nei_temperature(rho,eth0,q,Ta)
+    Ut=U
+    qw=q
+    call eq_resid(Ta,Fa)
+    Tb=Ta*(1.d0+1.d-3)
+    call eq_resid(Tb,Fb)
+    do it=1,itmax
+       where(abs(Fb-Fa).gt.1.d-300*abs(E))
+          Tn=Tb-Fb*(Tb-Ta)/(Fb-Fa)
+       elsewhere
+          Tn=Tb
+       end where
+       Tn=min(max(Tn,0.5d0*Tb,nei_T_floor),2.d0*Tb)
+       Ta=Tb ; Fa=Fb ; Tb=Tn
+       call eq_resid(Tb,Fb)
+       err=maxval(abs(Fb)/max(E,1.d-300))
+       if(flag_mpi.eq.1) err=mpi_double_interface(err,3)
+       if(err.lt.1.d-11) exit
+    enddo
+    if(it.gt.itmax .and. (flag_mpi.eq.0 .or. my_rank.eq.0)) print*,'NEI equilibrate: not converged',err
+    !! final state: populations at Tb, thermal energy E - rho epot
+    U(:,:,:,i_tr0:i_tr0+n_tracer-1)=Ut(:,:,:,i_tr0:i_tr0+n_tracer-1)
+    U(:,:,:,5)=U(:,:,:,5)+(E-rho*ep-eth0)
+  contains
+    !! residual eth(T) + rho epot_eq(T) - E (the equilibrium state of T is left in Ut, ep)
+    subroutine eq_resid(T,F)
+      double precision,intent(in)::T(ix,jx,kx)
+      double precision,intent(out)::F(ix,jx,kx)
+      double precision::Zt(ix,jx,kx,nz),qt(ix,jx,kx)
+      call nei_equilibrium_core(Ut,Tfix=T,quiet=.true.,q0=qw)
+      call nei_get_X(Ut,Zt)
+      call nei_q(Zt,qt)
+      qw=qt
+      call nei_epot(Zt,ep)
+      if(n_el.gt.0) then
+         ethT=T*rho*(1.d0+asum+qt)/cnorm
+      else
+         ethT=T*rho*(1.d0+qt)/cnorm
+      endif
+      F=ethT+rho*ep-E
+    end subroutine eq_resid
+  end subroutine nei_equilibrate
 
   !! Fixed heating H = -Q of the state U (nei_heat_eq=1): the radiative losses of the
   !! initial state are balanced, so that an initial equilibrium stays in equilibrium.
@@ -1354,17 +1576,20 @@ contains
   !! eth) are iterated to self-consistency with a geometric-mean update of q.
   !! Hydrogen: steady state of the level rate equations; other elements:
   !! steady state of the stage chain, y(s+1)/y(s) = up(s)/dn(s+1) (in logs).
-  subroutine nei_equilibrium_core(U,Tfix,eth)
+  subroutine nei_equilibrium_core(U,Tfix,eth,quiet,q0)
     double precision,intent(inout)::U(ix,jx,kx,nvar_m)
-    double precision,intent(in),optional::Tfix(ix,jx,kx),eth(ix,jx,kx)
+    double precision,intent(in),optional::Tfix(ix,jx,kx),eth(ix,jx,kx),q0(ix,jx,kx)
+    logical,intent(in),optional::quiet
     double precision::Tphys(ix,jx,kx),dens_H(ix,jx,kx),q(ix,jx,kx),q_new(ix,jx,kx)
     double precision::Z(ix,jx,kx,nz)
     double precision::R(nh,nh),Amat(nh,nh),b(nh),up(smax+1),dn(smax+1),ly(smax+1)
-    double precision::change
+    double precision::change,change_old
     integer::i,j,k,a,it,e,n,o,s
     integer,parameter::itmax=500
     dens_H=U(:,:,:,1)*n0
     q=0.5d0
+    if(present(q0)) q=max(q0,1.d-30)    !(warm start)
+    change_old=huge(1.d0)
     do it=1,itmax
        if(present(Tfix)) then
           Tphys=max(Tfix,nei_T_floor)
@@ -1398,10 +1623,17 @@ contains
        call nei_q(Z,q_new)
        q_new=max(q_new,1.d-30)
        change=maxval(abs(log(q_new/q)))
-       q=sqrt(q*q_new)
+       !! geometric mean (damped) far from convergence or if the change grows; plain
+       !! fixed-point update close to it (converges much faster)
+       if(change.lt.1.d-2 .and. change.lt.change_old) then
+          q=q_new
+       else
+          q=sqrt(q*q_new)
+       endif
+       change_old=change
        if(change.lt.1.d-12) exit
     enddo
-    if(it.gt.itmax .and. (flag_mpi.eq.0 .or. my_rank.eq.0)) &
+    if(it.gt.itmax .and. (flag_mpi.eq.0 .or. my_rank.eq.0) .and. .not.present(quiet)) &
          print*,'NEI equilibrium: not converged, max |dln q| =',change
     Nexcite=Z(:,:,:,1:nh)
     call nei_put_X(U,Z)
