@@ -29,6 +29,8 @@
 #   COMMIT=d553679        code version (branch nei)
 #   MPIRUN=mpirun         MPI launcher
 # Existing run folders are never overwritten: a case whose folder exists is skipped.
+# Analysis (plots and comparison, any time during or after the runs):
+#   python3 sprec_analysis.py --runs $RUNS --N $N      (scripts/sprec_analysis.py; needs numpy, h5py, matplotlib)
 # Estimated cost (ideal scaling from 128^2 tests): ~1.5 h (ideal, nei) and ~6 h
 # (eqchi, eqnei) on 64 ranks each; output ~170 MB per snapshot per run.
 #=====================================================================================
