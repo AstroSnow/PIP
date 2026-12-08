@@ -33,14 +33,15 @@ kB = 1.380649e-23
 p = argparse.ArgumentParser()
 p.add_argument('--runs', default='sprec_runs')
 p.add_argument('--N', type=int, default=1024)
+p.add_argument('--tag', default='', help='run-folder suffix (TAG of sprec_reconnection.sh)')
 p.add_argument('--out', default=None)
 p.add_argument('--times', default=None, help='comma list of times [t0] for maps and the scatter')
 p.add_argument('--sample', type=int, default=40000, help='points per time in the loss-curve scatter')
 a = p.parse_args()
-out = a.out or os.path.join(a.runs, 'plots')
+out = a.out or os.path.join(a.runs, 'plots' + a.tag)
 os.makedirs(out, exist_ok=True)
 
-def rundir(c): return os.path.join(a.runs, 'sprec_%s_N%d' % (c, a.N))
+def rundir(c): return os.path.join(a.runs, 'sprec_%s_N%d%s' % (c, a.N, a.tag))
 
 def units(c):
     log = open(os.path.join(rundir(c), 'log.txt')).read()

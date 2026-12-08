@@ -19,27 +19,34 @@
 #
 # Usage:   bash sprec_reconnection.sh            (build, then start all four runs)
 # Options (environment variables):
-#   NP=64 MPIX=8 MPIY=8   MPI ranks per run (MPIX*MPIY must equal NP)
+#   NP=64 MPIX=8 MPIY=8   MPI ranks per run (MPIX*MPIY must equal NP); per case:
+#                         NP_<case>, MPIX_<case>, MPIY_<case> (e.g. NP_eqchi=96 MPIX_eqchi=12 MPIY_eqchi=8)
+#   ETA=1.0e-4            uniform resistivity (code units, L0 V0)
+#   WIDTH=0.1             current-sheet half-width [L0]
+#   NOISE=0 NMODES=64     seed: 0 single mode, 1 broadband noise (NMODES modes, random phases)
+#   EPS=1.0e-3            seed amplitude (vector potential)
+#   TAG=""                appended to the run folder names (e.g. TAG=_set2)
 #   N=1024                grid points per direction
 #   TEND=60 DTOUT=1       end time and output interval [t0 = 2.72 s]
 #   CASES="ideal eqchi eqnei nei"   which runs
 #   MODE=parallel         parallel (all at once, 4*NP ranks) or serial (one after another)
 #   RUNS=$PWD/sprec_runs  where the run folders go
 #   SRC=$PWD/PIP_sprec_src  where the code is cloned and built
-#   COMMIT=d553679        code version (branch nei)
+#   COMMIT=fdb70c1        code version (branch nei)
 #   MPIRUN=mpirun         MPI launcher
 # Existing run folders are never overwritten: a case whose folder exists is skipped.
 # Analysis (plots and comparison, any time during or after the runs):
-#   python3 sprec_analysis.py --runs $RUNS --N $N      (scripts/sprec_analysis.py; needs numpy, h5py, matplotlib)
+#   python3 sprec_analysis.py --runs $RUNS --N $N [--tag $TAG]   (scripts/sprec_analysis.py; needs numpy, h5py, matplotlib)
 # Estimated cost (ideal scaling from 128^2 tests): ~1.5 h (ideal, nei) and ~6 h
 # (eqchi, eqnei) on 64 ranks each; output ~170 MB per snapshot per run.
 #=====================================================================================
 set -e
 REPO=${REPO:-https://github.com/AstroSnow/PIP.git}
-COMMIT=${COMMIT:-d553679}
+COMMIT=${COMMIT:-fdb70c1}
 SRC=${SRC:-$PWD/PIP_sprec_src}
 RUNS=${RUNS:-$PWD/sprec_runs}
 NP=${NP:-64}; MPIX=${MPIX:-8}; MPIY=${MPIY:-8}
+ETA=${ETA:-1.0e-4}; WIDTH=${WIDTH:-0.1}; NOISE=${NOISE:-0}; NMODES=${NMODES:-64}; EPS=${EPS:-1.0e-3}; TAG=${TAG:-}
 N=${N:-1024}; TEND=${TEND:-60}; DTOUT=${DTOUT:-1}
 CASES=${CASES:-"ideal eqchi eqnei nei"}
 MODE=${MODE:-parallel}
@@ -48,7 +55,6 @@ MPIRUN=${MPIRUN:-mpirun}
 for c in git make h5pfc python3 $MPIRUN; do
   command -v $c >/dev/null || { echo "missing: $c (load the compiler/HDF5/MPI modules first)"; exit 1; }
 done
-[ $((MPIX*MPIY)) -eq $NP ] || { echo "MPIX*MPIY ($MPIX*$MPIY) must equal NP ($NP)"; exit 1; }
 
 #---- code: clone (or update) and build the pinned version of branch nei
 if [ ! -d "$SRC/.git" ]; then
@@ -77,11 +83,12 @@ for k, v in kv.items():
 open(out, 'w').write('\n'.join(lines) + '\n')
 PY
 }
-COMMON="flag_ini=sprec_nei flag_eqs=MHD ndim=2 ix=$N jx=$N kx=1 mpi_x=$MPIX mpi_y=$MPIY mpi_z=1
- flag_sch=0 flag_hll=2 s_order=2 flag_time=0 safety=0.4 flag_divb=1 flag_resi=1 eta_0=1.0e-4
+COMMON="flag_ini=sprec_nei flag_eqs=MHD ndim=2 ix=$N jx=$N kx=1 mpi_z=1
+ flag_sch=0 flag_hll=2 s_order=2 flag_time=0 safety=0.4 flag_divb=1 flag_resi=1 eta_0=$ETA
+ sp_width=$WIDTH sp_noise=$NOISE sp_nmodes=$NMODES
  flag_heat=0 flag_grav=0 flag_visc=0 flag_IR=0 flag_restart=-1
  flag_nei=1 nei_elements=he nlevels=5 beta=0.1 T_norm=9.7254e4 n_norm=1.0e17 L_norm=1.0e5
- flag_rad=2 rad_dil=0.0 nei_heat_eq=1 debug_parameter=1.0e-3 tend=$TEND dtout=$DTOUT"
+ flag_rad=2 rad_dil=0.0 nei_heat_eq=1 debug_parameter=$EPS tend=$TEND dtout=$DTOUT"
 declare -A CASE
 CASE[ideal]="flag_nei_fb=0 cool_file=atomic/radloss_h_he_ext.dat"
 CASE[eqchi]="flag_nei_fb=1 nei_eqmode=1 cool_file=atomic/radloss_h_he_ext.dat"
@@ -92,17 +99,19 @@ mkdir -p "$RUNS"
 pids=""
 for c in $CASES; do
   [ -n "${CASE[$c]}" ] || { echo "unknown case $c"; exit 1; }
-  d="$RUNS/sprec_${c}_N$N"
+  d="$RUNS/sprec_${c}_N$N$TAG"
   if [ -e "$d" ]; then echo "$d exists: skipped (never overwritten)"; continue; fi
+  v="NP_$c"; np=${!v:-$NP}; v="MPIX_$c"; mx=${!v:-$MPIX}; v="MPIY_$c"; my=${!v:-$MPIY}
+  [ $((mx*my)) -eq $np ] || { echo "$c: MPIX*MPIY ($mx*$my) must equal NP ($np)"; exit 1; }
   mkdir -p "$d/out"
   ln -s "$SRC/atomic" "$d/atomic"; ln -s "$SRC/atmos" "$d/atmos"; ln -s "$SRC/expintcalc" "$d/expintcalc"
-  mkset "$d/setting.txt" $COMMON ${CASE[$c]} outdir="$d/out/" indir="$d/out/"
+  mkset "$d/setting.txt" $COMMON ${CASE[$c]} mpi_x=$mx mpi_y=$my outdir="$d/out/" indir="$d/out/"
   echo "$(git -C "$SRC" log --oneline -1)" > "$d/code_version.txt"
-  echo "starting $c in $d ($NP ranks)"
+  echo "starting $c in $d ($np ranks, $mx x $my)"
   if [ "$MODE" = serial ]; then
-    (cd "$d" && $MPIRUN -np $NP "$SRC/a.out" > log.txt 2>&1); echo "$c finished: $?"
+    (cd "$d" && $MPIRUN -np $np "$SRC/a.out" > log.txt 2>&1); echo "$c finished: $?"
   else
-    (cd "$d" && nohup $MPIRUN -np $NP "$SRC/a.out" > log.txt 2>&1 &)
+    (cd "$d" && nohup $MPIRUN -np $np "$SRC/a.out" > log.txt 2>&1 &)
   fi
 done
-[ "$MODE" = serial ] || echo "runs started in the background; follow with: tail -f $RUNS/sprec_*_N$N/log.txt"
+[ "$MODE" = serial ] || echo "runs started in the background; follow with: tail -f $RUNS/sprec_*_N$N$TAG/log.txt"
