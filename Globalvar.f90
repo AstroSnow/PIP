@@ -70,7 +70,8 @@ use HDF5
   !! diffusion of Rempel (2014) on primitive variables (default); artvis_h = its h
   integer,save :: artvis_type=1
   double precision,save :: artvis_h=1.d0, artvis_osc=0.25d0
-  double precision,save :: hc_tol=1.d-5 !relative residual of the implicit conduction iterations
+  double precision,save :: hc_tol=1.d-10 !relative residual of the implicit conduction iterations
+  double precision,save :: hc_sat=1.d0 !heat-flux saturation (Cowie & McKee 1977) factor phi, 0: off
   integer,save :: nei_heat_eq=0 !NEI: 1 = fixed heating -Q(initial state) (flag_rad=2, flag_nei_fb=1)
   integer,save :: rad_field=1 !NEI radiation field: 1 W*B_nu(rad_temp), 2 tabulated (rad_spec_file, times rad_dil)
   character*200,save :: rad_spec_file=''

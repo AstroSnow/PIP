@@ -6,12 +6,10 @@ Fixed issues are in the git history; this file lists what is still open.
 ## Heat conduction
 
 - The implicit solver (`hc_integ=1`) is backward Euler (first order in time) and
-  1D/2D only (stops in 3D). With the default `hc_tol=1e-5` (residual relative to
-  the temperature, not to its perturbation) small-amplitude problems lose accuracy
-  over many steps (1% for a 1e-2 mode over ~60 steps); use `hc_tol=1e-10`.
-- The 2D MHD implicit matrices add `epsi=1e-5` to B^2 (no conduction where B=0),
-  whereas the explicit flux (STS, subcycling) switches to isotropic conduction
-  where B^2 < 1e-10; the 1D implicit matrix follows the explicit flux.
+  1D/2D only (stops in 3D). The conductivities (and saturation factors) are taken
+  from the temperature at the start of the step.
+- Heat-flux saturation (`hc_sat`, default 1) assumes fully ionised hydrogen for
+  n_e (n_e = n_H); with NEI or partial ionisation q_sat is overestimated.
 - The conductivity is Spitzer (fully ionised) also in partially ionised gas.
 
 ## NEI (NEI_rot.f90)
