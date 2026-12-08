@@ -71,6 +71,7 @@ Orszag_Tang:flag_ini; flag for initial setting
 2 :hc_sch; iterative method for heat conduction equation (1:SOR, 2:BICG)
 8.2:kapper; heat condution coefficient (Note: One should be careful about your normalization unit)
 500:hc_max; maximum iteration count for heat conduction
+1.0e-5:hc_tol; relative residual at which the implicit conduction iterations stop
 1.0:sor_omega; SOR-omega parameter (for iterative method)
 ==For MPI====;
 1     :flag_mpi;flag for mpi

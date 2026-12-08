@@ -3,18 +3,15 @@
 Found while testing the code (December 2026).
 Fixed issues are in the git history; this file lists what is still open.
 
-## Heat conduction (needed in the future)
+## Heat conduction
 
-- **Serial implicit solver ignores periodic boundaries during the iterations.**
-  `HC_rot.f90` `BiCGstab` (and `SOR`) do not update the ghost cells of the
-  iterated fields, whereas `BiCGstabMPI` exchanges them every iteration
-  (`mpiBND`). With periodic boundaries the serial result differs from the MPI
-  result by up to 3% next to the boundaries after one step (2 and 4 ranks agree
-  to 2e-11). Affects `hc_integ=1` on one process.
-- **Implicit solver is 2D only.** The `BiCGstab`/`BiCGstabMPI` stencils are
-  written for the 5- and 9-point 2D matrices; in 1D (`n_hc=3`) they index
-  `matrix(:,:,:,4)` and stop with a bounds error. `hc_integ=2,3` (super time
-  stepping, subcycling) work in 1D.
+- The implicit solver (`hc_integ=1`) is backward Euler (first order in time) and
+  1D/2D only (stops in 3D). With the default `hc_tol=1e-5` (residual relative to
+  the temperature, not to its perturbation) small-amplitude problems lose accuracy
+  over many steps (1% for a 1e-2 mode over ~60 steps); use `hc_tol=1e-10`.
+- The 2D MHD implicit matrices add `epsi=1e-5` to B^2 (no conduction where B=0),
+  whereas the explicit flux (STS, subcycling) switches to isotropic conduction
+  where B^2 < 1e-10; the 1D implicit matrix follows the explicit flux.
 - The conductivity is Spitzer (fully ionised) also in partially ionised gas.
 
 ## Numerical schemes

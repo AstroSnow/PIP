@@ -138,6 +138,8 @@ contains
           call RMI
        case('jetcrosssection')
           call jetcrosssection
+       case('hc_sine')
+          call hc_sine
        end select
        call set_coefficients(U_h,U_m,0)
        start_t=0.d0
