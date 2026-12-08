@@ -5,7 +5,11 @@ Fixed issues are in the git history; this file lists what is still open.
 
 ## Heat conduction
 
-- The implicit solver (`hc_integ=1`) is 1D/2D only (stops in 3D). Default
+- Implicit conduction in 3D uses the general matrix builder (`set_matrix_source_gen`):
+  `hc_split=2` (19-point, cross terms implicit) is accurate for oblique fields;
+  `hc_split=1` (7-point) treats the cross terms explicitly and loses accuracy for
+  large steps (-7% vs +0.4% on a diagonal-field test at 32^3, safety 0.2).
+- The implicit solver (`hc_integ=1`): default
   `hc_order=2`: TR-BDF2 half steps before and after the MHD step with Picard
   iteration on the conductivities (second order; ~3-4x the cost of `hc_order=1`,
   backward Euler with the start-of-step conductivities, first order). Where a

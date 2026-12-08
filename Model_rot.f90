@@ -20,7 +20,8 @@ module model_rot
        flag_bnd,dsc,output_type,flag_hll,flag_time,hc_integ,hc_type,ro_lim,pr_lim, &
        flag_hc_test,safety_cnd,nsub_max,b_cr,flag_ps,flag_cyl, &
        vd_cri,j_cri,flag_damp,damp_time,flag_rad, T0, n0, L0,flag_IR_type, &
-       flag_visc, nu_0, esav, emsavtime, rad_temp, rad_dil, rad_field, rad_spec_file, nei_heat_eq, hc_tol, hc_sat, hc_order, &
+       flag_visc, nu_0, esav, emsavtime, rad_temp, rad_dil, rad_field, rad_spec_file, nei_heat_eq, hc_tol, &
+       hc_sat, hc_order, hc_gen, &
        artvis_type, artvis_h, artvis_osc, &
        atm_file, atm_zmin, atm_zmax, atm_grav, atm_vamp, atm_period, atm_ncyc, &
 	ac_sav, xi_sav, ion_sav, rec_sav, col_sav, gr_sav, vs_sav, heat_sav, et_sav, ps_sav,&
@@ -223,6 +224,8 @@ subroutine get_parameters
         read(tmp(1:ind_e-1),*)artvis_osc
      else if(key.eq.'artvis_h') then
         read(tmp(1:ind_e-1),*)artvis_h
+     else if(key.eq.'hc_gen') then
+        read(tmp(1:ind_e-1),*)hc_gen
      else if(key.eq.'hc_order') then
         read(tmp(1:ind_e-1),*)hc_order
      else if(key.eq.'hc_sat') then
@@ -434,11 +437,6 @@ subroutine get_parameters
    !! To avoid errors...
    if(flag_heat.eq.1 .and. flag_eqs.eq.'PIP') then
       print*,'heat conduction for PIP is still under construction...'
-      print*,'STOP'
-      stop
-   endif
-   if(flag_heat.eq.1 .and. hc_integ.eq.1 .and. ndim.eq.3) then
-      print*,'the implicit heat conduction solver (hc_integ=1) is 1D/2D only'
       print*,'STOP'
       stop
    endif
