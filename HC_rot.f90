@@ -1,7 +1,7 @@
 module HC_rot
   use globalvar,only:ix,jx,kx,kapper,dx,dy,dz,dxc,dyc,dzc,gm,margin,ndim,&
        flag_mhd,dt,dt_cnd,nt,hc_split,hc_sch,hc_max,x,y,z,sor_omega,total_iter,&
-       neighbor,mpi_siz,total_prc,my_rank,x,y,z,tiny,hc_type,flag_mpi,flag_bnd,&
+       neighbor,mpi_siz,total_prc,my_rank,x,y,z,tiny,hc_type,flag_mpi,flag_bnd,hc_tol,&
        safety_cnd,nsub_max,time,pr_lim,ro_lim,flag_cyl,&
        flag_nei,flag_nei_fb,i_tr0,n_tracer,n_levels
   use NEI_rot,only:nei_rho_c
@@ -16,7 +16,10 @@ module HC_rot
   integer,parameter::hc_unit=82
   integer,allocatable,save::di(:),dj(:),dk(:)
   integer ierr,status(6)
-  double precision,parameter::error=1.0d-5,epsi=1.0d-5
+  double precision,parameter::epsi=1.0d-5
+  !! relative residual of the implicit iterations (setting hc_tol), exponent of the
+  !! conductivity in the implicit matrices (hc_type=1: Spitzer 2.5, hc_type=0: 0)
+  double precision,save::error=1.0d-5, hc_pow=2.5d0
 contains
   !! Density that sets the heat capacity (NEI equation of state, NEI_rot
   !! nei_rho_c; rho without NEI)
@@ -32,6 +35,9 @@ contains
     if(flag_hc.eq.0) return
 
     total_iter=0
+    error=hc_tol
+    hc_pow=2.5d0
+    if(hc_type.eq.0) hc_pow=0.d0
     is=margin(1)+1;ie=ix-margin(1)
     js=margin(2)+1;je=jx-margin(2)        
     ks=margin(3)+1;ke=kx-margin(3)        
@@ -94,9 +100,8 @@ contains
     call hc_rho_c(U,nvar,ro,roc)
     te=gm*(pr/roc)    
 
-    !set matrix and source term  
-    
-    if(total_prc.ge.2) then       
+    !set matrix and source term
+    if(total_prc.ge.2) then
        call mpiBND(roc,2)
        call mpiBND(te,2)
        call mpiBND(bx,2)
@@ -104,441 +109,213 @@ contains
        call mpiBND(bz,2)
     endif
 
-    if(flag_mhd.eq.1.and.ndim.ge.2) then
-       select case(hc_split)
-       case(1)
-          if(ndim.eq.1) then
-!             call set_matrix_source_MHD2D5(matrix,source,ro,te,bx,by,bz)
-             call set_matrix_source_1D(matrix,source,roc,te)
-          else if(ndim.eq.2) then
-             call set_matrix_source_MHD2D5(matrix,source,roc,te,bx,by,bz)
-          else 
-!             call set_matrix_source_MHD3D7(matrix,source,ro,te,bx,by,bz)
-          endif
-       case(2)
-          if(ndim.eq.2) then             
-             call set_matrix_source_MHD2D9(matrix,source,roc,te,bx,by,bz)
-!             call set_matrix_source_MHD2D9_limiter(matrix,source,ro,te,bx,by,bz)
-          else 
-!             call set_matrix_source_MHD3D19(matrix,source,ro,te,bx,by,bz)
-          endif
-       end select
-    else
-       if(ndim.eq.1) then
-          call set_matrix_source_1D(matrix,source,roc,te)       
+    select case(ndim)
+    case(1)
+       if(mhd.ne.1) then
+          bx=1.d0 ; by=0.d0 ; bz=0.d0     !(isotropic)
        endif
-    endif
-!    call test_matrix(matrix,source,te) 
-    !set boundary condition of matrix
-    call set_matrix_boundary(matrix) 
- 
+       call set_matrix_source_1D(matrix,source,roc,te,bx,by,bz)
+    case(2)
+       if(mhd.eq.1) then
+          select case(hc_split)
+          case(1)
+             call set_matrix_source_MHD2D5(matrix,source,roc,te,bx,by,bz)
+          case(2)
+             call set_matrix_source_MHD2D9(matrix,source,roc,te,bx,by,bz)
+          end select
+       else
+          matrix=0.d0
+          call set_matrix_source_2D(matrix,source,roc,te)
+       endif
+    case default
+       if(my_rank.eq.0) print*,'HC: the implicit conduction solver (hc_integ=1) is not implemented in 3D'
+       stop
+    end select
+    !set boundary condition of matrix (zero flux at physical boundaries)
+    call set_matrix_boundary(matrix)
 
- 
-    !iteration schemes    
+    !iteration schemes
     select case(hc_sch)
     case(1)
        call SOR(matrix,te,source,count)
     case(2)
-       if(total_prc.le.1) then
-          call BiCGstab(matrix,te,source,count)
-       else
-          call BiCGstabMPI(matrix,te,source,count)
-       endif
-    end select    
+       call BiCGstab(matrix,te,source,count)
+    end select
     total_iter=total_iter+count
     !back to conservative
     pr=(te*roc)/gm
-    call pv2cq_mhd(ro,vx,vy,vz,pr,bx,by,bz,U)        
+    if(mhd.eq.1) then
+       call pv2cq_mhd(ro,vx,vy,vz,pr,bx,by,bz,U)
+    else
+       call pv2cq_hd(ro,vx,vy,vz,pr,U)
+    endif
   end subroutine HC
 
+  !! y = A v on the interior (stencil offsets di,dj,dk; entry 1 is the diagonal)
+  subroutine hc_matvec(matrix,v,y)
+    double precision,intent(in)::matrix(ix,jx,kx,n_hc),v(ix,jx,kx)
+    double precision,intent(inout)::y(ix,jx,kx)
+    integer n
+    y(is:ie,js:je,ks:ke)=0.d0
+    do n=1,n_hc
+       y(is:ie,js:je,ks:ke)=y(is:ie,js:je,ks:ke)+matrix(is:ie,js:je,ks:ke,n)* &
+            v(is+di(n):ie+di(n),js+dj(n):je+dj(n),ks+dk(n):ke+dk(n))
+    enddo
+  end subroutine hc_matvec
+
+  !! Sum of a*b over the interior (all ranks)
+  double precision function hc_dot(a,b)
+    double precision,intent(in)::a(ix,jx,kx),b(ix,jx,kx)
+    hc_dot=sum(a(is:ie,js:je,ks:ke)*b(is:ie,js:je,ks:ke))
+    if(total_prc.ge.2) hc_dot=mpi_double_interface(hc_dot,2)
+  end function hc_dot
+
+  !! Ghost cells (one layer) of an iterated field: exchange between ranks
+  !! (including periodic boundaries across ranks) and periodic copies in the
+  !! directions that are not split. Physical boundaries need no ghost values
+  !! (zero-flux, folded into the matrix by set_matrix_boundary).
+  subroutine hc_ghost(v)
+    double precision,intent(inout)::v(ix,jx,kx)
+    call hc_wrap(v)
+    if(total_prc.ge.2) call mpiBND(v,1)
+    call hc_wrap(v)    !(corners of the 9-point stencil)
+  end subroutine hc_ghost
+
+  subroutine hc_wrap(v)
+    double precision,intent(inout)::v(ix,jx,kx)
+    if(mpi_siz(1).le.1 .and. flag_bnd(1).eq.1) then
+       v(is-1,:,:)=v(ie,:,:) ; v(ie+1,:,:)=v(is,:,:)
+    endif
+    if(ndim.ge.2 .and. mpi_siz(2).le.1 .and. flag_bnd(3).eq.1) then
+       v(:,js-1,:)=v(:,je,:) ; v(:,je+1,:)=v(:,js,:)
+    endif
+    if(ndim.ge.3 .and. mpi_siz(3).le.1 .and. flag_bnd(5).eq.1) then
+       v(:,:,ks-1)=v(:,:,ke) ; v(:,:,ke+1)=v(:,:,ks)
+    endif
+  end subroutine hc_wrap
+
+  !! SOR (Gauss-Seidel sweeps; ghost cells refreshed after each sweep, so the
+  !! ranks are coupled Jacobi-like across their edges)
   subroutine SOR(matrix,te,source,count)
     integer,intent(inout)::count
     double precision,intent(in)::matrix(ix,jx,kx,n_hc)
     double precision,intent(inout)::te(ix,jx,kx),source(ix,jx,kx)
-    double precision residual(ix,jx,kx)
+    double precision residual(ix,jx,kx),r,total_resi,total_source
     integer i,j,k,n
-    double precision total_resi,total_source,tmp
-    residual(is:ie,js:je,ks:ke)=source(is:ie,js:je,ks:ke) 
-    do n=1,n_hc
-       residual(is:ie,js:je,ks:ke)=residual(is:ie,js:je,ks:ke) &
-            -matrix(is:ie,js:je,ks:ke,n)* &
-            te(is+di(n):ie+di(n),js+dj(n):je+dj(n),ks+dk(n):ke+dk(n))
+    call hc_ghost(te)
+    call hc_matvec(matrix,te,residual)
+    residual(is:ie,js:je,ks:ke)=source(is:ie,js:je,ks:ke)-residual(is:ie,js:je,ks:ke)
+    total_resi=hc_dot(residual,residual)
+    total_source=hc_dot(source,source)
+    count=0
+    do while(sqrt(total_resi/total_source).gt.error.and.count.le.hc_max)
+       total_resi=0.d0
+       do k=ks,ke; do j=js,je; do i=is,ie
+          r=source(i,j,k)
+          do n=1,n_hc
+             r=r-matrix(i,j,k,n)*te(i+di(n),j+dj(n),k+dk(n))
+          enddo
+          te(i,j,k)=te(i,j,k)+sor_omega*r/matrix(i,j,k,1)
+          total_resi=total_resi+r*r
+       enddo;enddo;enddo
+       if(total_prc.ge.2) total_resi=mpi_double_interface(total_resi,2)
+       call hc_ghost(te)
+       count=count+1
     enddo
-    total_resi=sum(residual(is:ie,js:je,ks:ke)**2)
-    total_source=sum(source(is:ie,js:je,ks:ke)**2)
-    count=0    
-    select case(hc_split)
-    case(1)
-       do while(sqrt(total_resi/total_source).gt.error.and.count.le.hc_max)
-          do k=ks,ke; do j=js,je;do i=is,ie
-             residual(i,j,k)=source(i,j,k)-(matrix(i,j,k,1)*te(i,j,k) &
-                  +matrix(i,j,k,2)*te(i-1,j,k)+matrix(i,j,k,3)*te(i+1,j,k)  &
-                  +matrix(i,j,k,4)*te(i,j-1,k)+matrix(i,j,k,5)*te(i,j+1,k))   
-             te(i,j,k)=te(i,j,k)+sor_omega*residual(i,j,k)/matrix(i,j,k,1)  
-          enddo;enddo;enddo          
-          total_resi=sum(residual(is:ie,js:je,ks:ke)**2)
-          count=count+1
-       enddo
-    case(2)
-       do while(sqrt(total_resi/total_source).gt.error.and.count.le.hc_max)
-          do k=ks,ke; do j=js,je;do i=is,ie
-             residual(i,j,k)=source(i,j,k)-(matrix(i,j,k,1)*te(i,j,k) &
-                  +matrix(i,j,k,2)*te(i-1,j,k)+matrix(i,j,k,3)*te(i+1,j,k)  &
-                  +matrix(i,j,k,4)*te(i,j-1,k)+matrix(i,j,k,5)*te(i,j+1,k) &
-                  +matrix(i,j,k,6)*te(i-1,j-1,k)+matrix(i,j,k,7)*te(i+1,j-1,k) &
-                  +matrix(i,j,k,8)*te(i-1,j+1,k)+matrix(i,j,k,9)*te(i+1,j+1,k))
-             te(i,j,k)=te(i,j,k)+sor_omega*residual(i,j,k)/matrix(i,j,k,1)   
-          enddo;enddo;enddo
-          total_resi=sum(residual(is:ie,js:je,ks:ke)**2)
-          count=count+1
-       enddo       
-    end select
   end subroutine SOR
 
-
+  !! BiCGstab (van der Vorst 1992), serial and MPI: A x = b with x = te, b = source
   subroutine BiCGstab(matrix,te,source,count)
     integer,intent(inout)::count
     double precision,intent(in)::matrix(ix,jx,kx,n_hc)
     double precision,intent(inout)::te(ix,jx,kx),source(ix,jx,kx)
-    double precision residual(ix,jx,kx)
-    integer i,j,k,n
-    double precision total_resi,total_source,tmp
-    double precision alpha,alphau,alphad
-    double precision beta,betau,betad
-    double precision omega,omegau,omegad
-    double precision pk(ix,jx,kx),r0(ix,jx,kx),Apk(ix,jx,kx),tkp(ix,jx,kx)
-    double precision atk
-    !    residual(is:ie,js:je,ks:ke)=source(is:ie,js:je,ks:ke)
-    residual=source
-    do n=1,n_hc
-       residual(is:ie,js:je,ks:ke)=residual(is:ie,js:je,ks:ke) &
-            -matrix(is:ie,js:je,ks:ke,n)* &
-            te(is+di(n):ie+di(n),js+dj(n):je+dj(n),ks+dk(n):ke+dk(n))
-    enddo
-
-    total_resi=sum(residual(is:ie,js:je,ks:ke)**2)
-    total_source=sum(source(is:ie,js:je,ks:ke)**2)
-    count=0    
+    double precision residual(ix,jx,kx),pk(ix,jx,kx),r0(ix,jx,kx),apk(ix,jx,kx)
+    double precision tkp(ix,jx,kx),atk(ix,jx,kx)
+    double precision total_resi,total_source,rho0,rho1,alpha,beta,omega,den
+    call hc_ghost(te)
+    call hc_matvec(matrix,te,residual)
+    residual=source-residual
+    total_resi=hc_dot(residual,residual)
+    total_source=hc_dot(source,source)
+    count=0
     r0=residual
-    pk=r0
-    apk=0
-    
-!    print *,"TOTAL_RESI",total_resi,total_source
-!    stop
-    select case(hc_split)
-    case(1)
-       do while(sqrt(total_resi/total_source).gt.error.and.count.le.hc_max)
-          alphau=0.0d0;alphad=0.0d0
-          do k=ks,ke; do j=js,je; do i=is,ie
-             apk(i,j,k)=matrix(i,j,k,1)*pk(i,j,k) &
-                  +matrix(i,j,k,2)*pk(i-1,j,k)+matrix(i,j,k,3)*pk(i+1,j,k)  &
-                  +matrix(i,j,k,4)*pk(i,j-1,k)+matrix(i,j,k,5)*pk(i,j+1,k)
-             alphau=alphau+(residual(i,j,k)*r0(i,j,k))
-             alphad=alphad+(r0(i,j,k)*apk(i,j,k))
-          enddo;enddo;enddo
-          alpha=alphau/alphad
-          tkp=residual-alpha*apk
-          omegau=0.0d0;omegad=0.0d0
-          do k=ks,ke; do j=js,je; do i=is,ie
-             atk=matrix(i,j,k,1)*tkp(i,j,k) &
-                  +matrix(i,j,k,2)*tkp(i-1,j,k)+matrix(i,j,k,3)*tkp(i+1,j,k)  &
-                  +matrix(i,j,k,4)*tkp(i,j-1,k)+matrix(i,j,k,5)*tkp(i,j+1,k)
-             omegau=omegau+tkp(i,j,k)*atk
-             omegad=omegad+atk*atk
-          enddo;enddo;enddo
-          omega=omegau/omegad
-          te=te+alpha*pk+omega*tkp
-          betau=0.0d0;betad=0.0d0;total_resi=0.0d0
-          do k=ks,ke; do j=js,je; do i=is,ie
-             residual(i,j,k)=source(i,j,k)-( &
-                  matrix(i,j,k,1)*te(i,j,k) &
-                  +matrix(i,j,k,2)*te(i-1,j,k)+matrix(i,j,k,3)*te(i+1,j,k)  &
-                  +matrix(i,j,k,4)*te(i,j-1,k)+matrix(i,j,k,5)*te(i,j+1,k))  
-             betau=betau+r0(i,j,k)*residual(i,j,k)
-             total_resi=total_resi+residual(i,j,k)*residual(i,j,k)
-          enddo;enddo;enddo
-          beta=betau/alphau*alpha/omega
-          pk=residual+beta*(pk-omega*apk)    
-          count=count+1
-       enddo
-    case(2)
-       do while(sqrt(total_resi/total_source).gt.error.and.count.le.hc_max)
-          alphau=0.0d0;alphad=0.0d0
-          do k=ks,ke; do j=js,je; do i=is,ie
-             apk(i,j,k)=matrix(i,j,k,1)*pk(i,j,k) &
-                  +matrix(i,j,k,2)*pk(i-1,j,k)+matrix(i,j,k,3)*pk(i+1,j,k)  &
-                  +matrix(i,j,k,4)*pk(i,j-1,k)+matrix(i,j,k,5)*pk(i,j+1,k) &
-                  +matrix(i,j,k,6)*pk(i-1,j-1,k)+matrix(i,j,k,7)*pk(i+1,j-1,k) &
-                  +matrix(i,j,k,8)*pk(i-1,j+1,k)+matrix(i,j,k,9)*pk(i+1,j+1,k)
-             alphau=alphau+(residual(i,j,k)*r0(i,j,k))
-             alphad=alphad+(r0(i,j,k)*apk(i,j,k))
-          enddo;
-       enddo;enddo
-          alpha=alphau/alphad
-!          print *,count,total_resi,total_source,alphau,alphad,alpha   
-          tkp=residual-alpha*apk
-          omegau=0.0d0;omegad=0.0d0
-          do k=ks,ke; do j=js,je; do i=is,ie
-             atk=matrix(i,j,k,1)*tkp(i,j,k) &
-                  +matrix(i,j,k,2)*tkp(i-1,j,k)+matrix(i,j,k,3)*tkp(i+1,j,k)  &
-                  +matrix(i,j,k,4)*tkp(i,j-1,k)+matrix(i,j,k,5)*tkp(i,j+1,k) &
-                  +matrix(i,j,k,6)*tkp(i-1,j-1,k)+matrix(i,j,k,7)*tkp(i+1,j-1,k)&
-                  +matrix(i,j,k,8)*tkp(i-1,j+1,k)+matrix(i,j,k,9)*tkp(i+1,j+1,k)
-             omegau=omegau+tkp(i,j,k)*atk
-             omegad=omegad+atk*atk
-          enddo;enddo;enddo
-          omega=omegau/omegad
-          te=te+alpha*pk+omega*tkp
-          betau=0.0d0;betad=0.0d0;total_resi=0.0d0
-          do k=ks,ke; do j=js,je; do i=is,ie
-             residual(i,j,k)=source(i,j,k)-( &
-                  matrix(i,j,k,1)*te(i,j,k) &
-                  +matrix(i,j,k,2)*te(i-1,j,k)+matrix(i,j,k,3)*te(i+1,j,k)  &
-                  +matrix(i,j,k,4)*te(i,j-1,k)+matrix(i,j,k,5)*te(i,j+1,k)  &
-                  +matrix(i,j,k,6)*te(i-1,j-1,k)+matrix(i,j,k,7)*te(i+1,j-1,k) &
-                  +matrix(i,j,k,8)*te(i-1,j+1,k)+matrix(i,j,k,9)*te(i+1,j+1,k))
-             betau=betau+r0(i,j,k)*residual(i,j,k)
-             total_resi=total_resi+residual(i,j,k)*residual(i,j,k)
-          enddo;enddo;enddo
-          beta=betau/alphau*alpha/omega
-          pk=residual+beta*(pk-omega*apk)          
-          count=count+1
-!          print *,count,total_resi,alpha,omega,beta,betau
-       enddo
-!       stop
-    end select
-
+    pk=residual
+    apk=0.d0 ; tkp=0.d0 ; atk=0.d0
+    rho0=hc_dot(r0,residual)
+    do while(sqrt(total_resi/total_source).gt.error.and.count.le.hc_max)
+       call hc_ghost(pk)
+       call hc_matvec(matrix,pk,apk)
+       den=hc_dot(r0,apk)
+       if(den.eq.0.d0) exit
+       alpha=rho0/den
+       tkp=residual-alpha*apk
+       call hc_ghost(tkp)
+       call hc_matvec(matrix,tkp,atk)
+       den=hc_dot(atk,atk)
+       omega=0.d0
+       if(den.gt.0.d0) omega=hc_dot(atk,tkp)/den
+       te=te+alpha*pk+omega*tkp
+       !(true residual, as before)
+       call hc_ghost(te)
+       call hc_matvec(matrix,te,residual)
+       residual=source-residual
+       total_resi=hc_dot(residual,residual)
+       count=count+1
+       rho1=hc_dot(r0,residual)
+       if(omega.eq.0.d0 .or. rho0.eq.0.d0) exit
+       beta=rho1/rho0*alpha/omega
+       rho0=rho1
+       pk=residual+beta*(pk-omega*apk)
+    enddo
   end subroutine BiCGstab
 
-
-
-  subroutine BiCGstabMPI(matrix,te,source,count)
-    integer,intent(inout)::count
-    double precision,intent(in)::matrix(ix,jx,kx,n_hc)
-    double precision,intent(inout)::te(ix,jx,kx),source(ix,jx,kx)
-    double precision residual(ix,jx,kx)
-    integer i,j,k,n
-    double precision total_resi(1),total_source(1),tmp
-    double precision alpha,alphas(2),g_alphas(2)
-    double precision beta,betas(2),g_betas(2)
-    double precision omega,omegas(2),g_omegas(2)
-    double precision pk(ix,jx,kx),r0(ix,jx,kx),Apk(ix,jx,kx),tkp(ix,jx,kx)
-    double precision atk,g_total_resi(1),g_total_source(1)
-    integer,parameter::g_margin=1
-    !    residual(is:ie,js:je,ks:ke)=source(is:ie,js:je,ks:ke)
-    residual=source
-
-    do n=1,n_hc
-       residual(is:ie,js:je,ks:ke)=residual(is:ie,js:je,ks:ke) &
-            -matrix(is:ie,js:je,ks:ke,n)* &
-            te(is+di(n):ie+di(n),js+dj(n):je+dj(n),ks+dk(n):ke+dk(n))       
-!       print *,n,matrix(is:ie,js:js,ks:ke,n)
-    enddo
-
-
-    
-    total_resi=sum(residual(is:ie,js:je,ks:ke)**2)
-    total_source=sum(source(is:ie,js:je,ks:ke)**2)
-
-    if(total_prc.ge.2) then
-       call mpi_allreduce(total_resi,g_total_resi,1,mpi_double_precision, &
-            MPI_SUM,mpi_comm_world,ierr)
-       call mpi_allreduce(total_source,g_total_source,1,mpi_double_precision, &
-            MPI_SUM,mpi_comm_world,ierr)
-       call mpiBND(residual,g_margin)
-    endif
-    count=0    
-    r0=residual
-    pk=r0
-    apk=0
-    select case(hc_split)
-    case(1)
-       do while(sqrt(g_total_resi(1)/g_total_source(1)).gt.error.and.count.le.hc_max)
-          alphas(:)=0.0d0
-          do k=ks,ke; do j=js,je; do i=is,ie
-             apk(i,j,k)=matrix(i,j,k,1)*pk(i,j,k) &
-                  +matrix(i,j,k,2)*pk(i-1,j,k)+matrix(i,j,k,3)*pk(i+1,j,k)  &
-                  +matrix(i,j,k,4)*pk(i,j-1,k)+matrix(i,j,k,5)*pk(i,j+1,k)
-             alphas(1)=alphas(1)+(residual(i,j,k)*r0(i,j,k))
-             alphas(2)=alphas(2)+(r0(i,j,k)*apk(i,j,k))
-          enddo;enddo;enddo
-          if(total_prc.ge.2) then
-             call mpi_allreduce(alphas,g_alphas,2,mpi_double_precision,&
-                  mpi_sum,mpi_comm_world,ierr)
-             call mpiBND(apk,g_margin)
-          endif
-          alpha=g_alphas(2)/g_alphas(1)
-          tkp=residual-alpha*apk
-          omegas(:)=0.0d0
-          do k=ks,ke; do j=js,je; do i=is,ie
-             atk=matrix(i,j,k,1)*tkp(i,j,k) &
-                  +matrix(i,j,k,2)*tkp(i-1,j,k)+matrix(i,j,k,3)*tkp(i+1,j,k)  &
-                  +matrix(i,j,k,4)*tkp(i,j-1,k)+matrix(i,j,k,5)*tkp(i,j+1,k)
-             omegas(1)=omegas(1)+tkp(i,j,k)*atk
-             omegas(2)=omegas(2)+atk*atk
-          enddo;enddo;enddo
-          if(total_prc.ge.2) then
-             call mpi_allreduce(omegas,g_omegas,2,mpi_double_precision,&
-                  mpi_sum,mpi_comm_world,ierr)
-!             call mpiBND(atk,2)
-          endif          
-          omega=g_omegas(2)/g_omegas(1)
-          te=te+alpha*pk+omega*tkp
-          if(total_prc.ge.2) then
-             call mpiBND(te,g_margin)
-          endif          
-          betas(:)=0.0d0;total_resi=0.0d0
-          do k=ks,ke; do j=js,je; do i=is,ie
-             residual(i,j,k)=source(i,j,k)-( &
-                  matrix(i,j,k,1)*te(i,j,k) &
-                  +matrix(i,j,k,2)*te(i-1,j,k)+matrix(i,j,k,3)*te(i+1,j,k)  &
-                  +matrix(i,j,k,4)*te(i,j-1,k)+matrix(i,j,k,5)*te(i,j+1,k))  
-             betas(1)=betas(1)+r0(i,j,k)*residual(i,j,k)
-             total_resi=total_resi+residual(i,j,k)*residual(i,j,k)
-          enddo;enddo;enddo
-          if(total_prc.ge.2) then
-             call mpiBND(residual,g_margin)
-             call mpi_allreduce(betas,g_betas,2,mpi_double_precision,mpi_sum &
-     ,mpi_comm_world,ierr)
-             call mpi_allreduce(total_resi,g_total_resi,1, &
-                  mpi_double_precision,mpi_sum,mpi_comm_world,ierr)
-          endif          
-          beta=g_betas(1)/g_alphas(1)*alpha/omega
-          pk=residual+beta*(pk-omega*apk)    
-          count=count+1
-
-       enddo
-       
-    case(2)
-       do while(sqrt(g_total_resi(1)/g_total_source(1)).gt.error.and.count.le.hc_max)
-          alphas(:)=0.0d0
-          do k=ks,ke; do j=js,je; do i=is,ie
-             apk(i,j,k)=matrix(i,j,k,1)*pk(i,j,k) &
-                  +matrix(i,j,k,2)*pk(i-1,j,k)+matrix(i,j,k,3)*pk(i+1,j,k)  &
-                  +matrix(i,j,k,4)*pk(i,j-1,k)+matrix(i,j,k,5)*pk(i,j+1,k) &
-                  +matrix(i,j,k,6)*pk(i-1,j-1,k)+matrix(i,j,k,7)*pk(i+1,j-1,k) &
-                  +matrix(i,j,k,8)*pk(i-1,j+1,k)+matrix(i,j,k,9)*pk(i+1,j+1,k)
-             alphas(1)=alphas(1)+(residual(i,j,k)*r0(i,j,k))
-             alphas(2)=alphas(2)+(r0(i,j,k)*apk(i,j,k))
-          enddo;enddo;enddo
-          if(total_prc.ge.2) then
-             call mpi_allreduce(alphas,g_alphas,2,mpi_double_precision,&
-                  mpi_sum,mpi_comm_world,ierr)
-             call mpiBND(apk,2)
-          endif
-          alpha=g_alphas(1)/g_alphas(2)
-          
-          tkp=residual-alpha*apk
-          omegas(:)=0.0d0
-          do k=ks,ke; do j=js,je; do i=is,ie
-             atk=matrix(i,j,k,1)*tkp(i,j,k) &
-                  +matrix(i,j,k,2)*tkp(i-1,j,k)+matrix(i,j,k,3)*tkp(i+1,j,k)  &
-                  +matrix(i,j,k,4)*tkp(i,j-1,k)+matrix(i,j,k,5)*tkp(i,j+1,k) &
-                  +matrix(i,j,k,6)*tkp(i-1,j-1,k)+matrix(i,j,k,7)*tkp(i+1,j-1,k)&
-                  +matrix(i,j,k,8)*tkp(i-1,j+1,k)+matrix(i,j,k,9)*tkp(i+1,j+1,k)
-             omegas(1)=omegas(1)+tkp(i,j,k)*atk
-             omegas(2)=omegas(2)+atk*atk
-          enddo;enddo;enddo
-          if(total_prc.ge.2) then
-             call mpi_allreduce(omegas,g_omegas,2,mpi_double_precision,&
-                  mpi_sum,mpi_comm_world,ierr)
-          endif
-          omega=g_omegas(1)/g_omegas(2)
-          te=te+alpha*pk+omega*tkp
-          if(total_prc.ge.2) then
-             call mpiBND(te,2)
-          endif
-          betas(:)=0.0d0;total_resi=0.0d0
-          do k=ks,ke; do j=js,je; do i=is,ie
-             residual(i,j,k)=source(i,j,k)-( &
-                  matrix(i,j,k,1)*te(i,j,k) &
-                  +matrix(i,j,k,2)*te(i-1,j,k)+matrix(i,j,k,3)*te(i+1,j,k)  &
-                  +matrix(i,j,k,4)*te(i,j-1,k)+matrix(i,j,k,5)*te(i,j+1,k)  &
-                  +matrix(i,j,k,6)*te(i-1,j-1,k)+matrix(i,j,k,7)*te(i+1,j-1,k) &
-                  +matrix(i,j,k,8)*te(i-1,j+1,k)+matrix(i,j,k,9)*te(i+1,j+1,k))
-             
-             betas(1)=betas(1)+r0(i,j,k)*residual(i,j,k)
-             total_resi=total_resi+residual(i,j,k)*residual(i,j,k)
-          enddo;enddo;enddo
-          if(total_prc.ge.2) then
-             call mpiBND(residual,2)
-             call mpi_allreduce(betas,g_betas,2,mpi_double_precision,mpi_sum &
-                  ,mpi_comm_world,ierr)
-             call mpi_allreduce(total_resi,g_total_resi,1, &
-                  mpi_double_precision,mpi_sum,mpi_comm_world,ierr)
-
-          endif
-          beta=g_betas(1)/g_alphas(1)*alpha/omega
-          pk=residual+beta*(pk-omega*apk)    
-          count=count+1
-!          if(my_rank.eq.0)print*,count,g_total_resi,alpha,omega,beta,g_betas(1)
-       enddo
-    end select
-!    stop
-  end subroutine BiCGstabMPI
-  
+  !! Zero-flux (Neumann) physical boundaries: the coefficient of a ghost cell is
+  !! moved to the interior cell it mirrors (same offset in the other directions).
+  !! Sides with a neighbouring rank or periodic boundaries are left (hc_ghost).
   subroutine set_matrix_boundary(matrix)
     double precision,intent(inout):: matrix(ix,jx,kx,n_hc)
-    select case(ndim)
-    case(1)
-       
-    case(2)
-       select case(hc_split)
-       case(1)
-          if(neighbor(1).eq.-1) then
-             matrix(is,:,:,1)=matrix(is,:,:,2)+matrix(is,:,:,1)
-             matrix(is,:,:,2)=0.0d0       
-             matrix(ie,:,:,1)=matrix(ie,:,:,3)+matrix(ie,:,:,1)
-             matrix(ie,:,:,3)=0.0d0
-          endif
-          if(neighbor(2).eq.-1) then
-             matrix(:,js,:,1)=matrix(:,js,:,4)+matrix(:,js,:,1)
-             matrix(:,js,:,4)=0.0d0       
-             matrix(:,je,:,1)=matrix(:,je,:,5)+matrix(:,je,:,1)
-             matrix(:,je,:,5)=0.0d0              
-          endif
-       case(2)
-          !x-minus
-          if(neighbor(1).eq.-1) then
-             matrix(is,:,:,1)=matrix(is,:,:,2)+matrix(is,:,:,1)
-             matrix(is,:,:,2)=0.0d0       
-             matrix(is,:,:,4)=matrix(is,:,:,4)+matrix(is,:,:,6)
-             matrix(is,:,:,6)=0.0d0       
-             matrix(is,:,:,5)=matrix(is,:,:,5)+matrix(is,:,:,8)
-             matrix(is,:,:,8)=0.0d0       
-          endif
-          !x-plus
-          if(neighbor(2).eq.-1) then
-             matrix(ie,:,:,1)=matrix(ie,:,:,3)+matrix(ie,:,:,1)
-             matrix(ie,:,:,3)=0.0d0              
-             matrix(ie,:,:,4)=matrix(ie,:,:,4)+matrix(ie,:,:,7)
-             matrix(ie,:,:,7)=0.0d0              
-             matrix(ie,:,:,5)=matrix(ie,:,:,5)+matrix(ie,:,:,9)
-             matrix(ie,:,:,9)=0.0d0              
-          endif
-          !y-minus
-          if(neighbor(3).eq.-1) then
-             matrix(:,js,:,1)=matrix(:,js,:,4)+matrix(:,js,:,1)
-             matrix(:,js,:,4)=0.0d0       
-             matrix(:,js,:,2)=matrix(:,js,:,6)+matrix(:,js,:,2)
-             matrix(:,js,:,6)=0.0d0       
-             matrix(:,js,:,3)=matrix(:,js,:,7)+matrix(:,js,:,3)
-             matrix(:,js,:,7)=0.0d0       
-          endif
-          if(neighbor(4).eq.-1) then
-             matrix(:,je,:,1)=matrix(:,je,:,5)+matrix(:,je,:,1)
-             matrix(:,je,:,5)=0.0d0              
-             matrix(:,je,:,2)=matrix(:,je,:,2)+matrix(:,je,:,8)
-             matrix(:,je,:,8)=0.0d0              
-             matrix(:,je,:,3)=matrix(:,je,:,3)+matrix(:,je,:,9)
-             matrix(:,je,:,9)=0.0d0              
-          endif
-       end select
-    case(3)
-    end select
-    
-
+    integer d,side,n,m,sgn,ib
+    logical periodic
+    do d=1,ndim
+       periodic=flag_bnd(2*d-1).eq.1
+       do side=0,1
+          if(neighbor(2*d-1+side).ne.-1 .or. periodic) cycle
+          sgn=2*side-1         !(-1: lower side, +1: upper side)
+          do n=1,n_hc
+             if(hc_off(n,d).ne.sgn) cycle
+             !! entry with the same offsets but 0 in direction d
+             do m=1,n_hc
+                if(hc_off(m,d).ne.0) cycle
+                if(d.ne.1 .and. di(m).ne.di(n)) cycle
+                if(d.ne.2 .and. dj(m).ne.dj(n)) cycle
+                if(d.ne.3 .and. dk(m).ne.dk(n)) cycle
+                exit
+             enddo
+             select case(d)
+             case(1)
+                ib=is ; if(side.eq.1) ib=ie
+                matrix(ib,:,:,m)=matrix(ib,:,:,m)+matrix(ib,:,:,n) ; matrix(ib,:,:,n)=0.d0
+             case(2)
+                ib=js ; if(side.eq.1) ib=je
+                matrix(:,ib,:,m)=matrix(:,ib,:,m)+matrix(:,ib,:,n) ; matrix(:,ib,:,n)=0.d0
+             case(3)
+                ib=ks ; if(side.eq.1) ib=ke
+                matrix(:,:,ib,m)=matrix(:,:,ib,m)+matrix(:,:,ib,n) ; matrix(:,:,ib,n)=0.d0
+             end select
+          enddo
+       enddo
+    enddo
   end subroutine set_matrix_boundary
+
+  !! offset of stencil entry n in direction d
+  integer function hc_off(n,d)
+    integer,intent(in)::n,d
+    select case(d)
+    case(1); hc_off=di(n)
+    case(2); hc_off=dj(n)
+    case default; hc_off=dk(n)
+    end select
+  end function hc_off
 
   subroutine test_matrix(matrix,source,te)
     double precision,intent(inout):: matrix(ix,jx,n_hc),source(ix,jx),te(ix,jx)
@@ -565,22 +342,38 @@ contains
        enddo
     enddo
   end subroutine test_matrix
-  subroutine set_matrix_source_1D(matrix,source,ro,te)
-    double precision,intent(inout):: matrix(ix,n_hc),source(ix)
-    double precision,intent(in)::ro(ix),te(ix)
-    double precision eta
+  !! 1D: backward Euler for d(te)/dt = gm (gm-1)/roc d/dx (kc_face b_x^2/b^2 d te/dx),
+  !! with the face conductivity and field factor of the explicit flux (cal_hc_flux,
+  !! cal_coef_hc: harmonic mean of kc, isotropic where b^2 < 1e-10), linearised in kc
+  subroutine set_matrix_source_1D(matrix,source,ro,te,bx,by,bz)
+    double precision,intent(inout):: matrix(ix,jx,kx,n_hc),source(ix,jx,kx)
+    double precision,intent(in)::ro(ix,jx,kx),te(ix,jx,kx),bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx)
+    double precision eta,kc(ix,jx,kx),kf(ix),bxf,byf,bzf,bbf
     integer i
     source=te
+    matrix=0.d0
+    if(hc_type.eq.1) then
+       call cal_kc_spitzer(kc,te)
+    else
+       kc=kapper
+    endif
+    !! face i+1/2
+    do i=is-1,ie
+       kf(i)=2.d0*kc(i+1,1,1)*kc(i,1,1)/max(kc(i+1,1,1)+kc(i,1,1),tiny)
+       bxf=0.5d0*(bx(i,1,1)+bx(i+1,1,1)) ; byf=0.5d0*(by(i,1,1)+by(i+1,1,1)) ; bzf=0.5d0*(bz(i,1,1)+bz(i+1,1,1))
+       bbf=bxf*bxf+byf*byf+bzf*bzf
+       if(bbf.ge.1.d-10) kf(i)=kf(i)*bxf*bxf/bbf
+    enddo
     do i=is,ie
-       eta=kapper*dt*(gm-1.0d0)/ro(i)/dxc(i)
-       matrix(i,2)=-eta*(0.5d0*(te(i-1)+te(i)))**2.5/dx(i-1)
-       matrix(i,3)=-eta*(0.5d0*(te(i+1)+te(i)))**2.5/dx(i)
-       matrix(i,1)=1.0d0-matrix(i,2)-matrix(i,3)
-    enddo    
+       eta=gm*(gm-1.0d0)*dt/ro(i,1,1)/dxc(i)
+       matrix(i,1,1,2)=-eta*kf(i-1)/dx(i-1)
+       matrix(i,1,1,3)=-eta*kf(i)/dx(i)
+       matrix(i,1,1,1)=1.0d0-matrix(i,1,1,2)-matrix(i,1,1,3)
+    enddo
   end subroutine set_matrix_source_1D
 
   subroutine set_matrix_source_2D(matrix,source,ro,te)
-    double precision,intent(inout):: matrix(ix,jx,n_hc),source(ix,jx)
+    double precision,intent(inout):: matrix(ix,jx,n_hc),source(ix,jx)   !(kx=1)
     double precision,intent(in)::ro(ix,jx),te(ix,jx)
     double precision eta
     integer i,j
@@ -588,10 +381,10 @@ contains
     do j=js,je;do i=is,ie
 !       eta=dt/(dx(i)*dx(i)*kapper
        eta=kapper*dt*(gm-1.0d0)/ro(i,j)*gm
-       matrix(i,j,2)=-eta*(0.5d0*(te(i-1,j)+te(i,j)))**2.5/(dx(i-1)*dxc(i))
-       matrix(i,j,3)=-eta*(0.5d0*(te(i+1,j)+te(i,j)))**2.5/(dx(i)*dxc(i))
-       matrix(i,j,4)=-eta*(0.5d0*(te(i,j-1)+te(i,j)))**2.5/(dy(j-1)*dyc(j))
-       matrix(i,j,5)=-eta*(0.5d0*(te(i,j+1)+te(i,j)))**2.5/(dy(j)*dyc(j))
+       matrix(i,j,2)=-eta*(0.5d0*(te(i-1,j)+te(i,j)))**hc_pow/(dx(i-1)*dxc(i))
+       matrix(i,j,3)=-eta*(0.5d0*(te(i+1,j)+te(i,j)))**hc_pow/(dx(i)*dxc(i))
+       matrix(i,j,4)=-eta*(0.5d0*(te(i,j-1)+te(i,j)))**hc_pow/(dy(j-1)*dyc(j))
+       matrix(i,j,5)=-eta*(0.5d0*(te(i,j+1)+te(i,j)))**hc_pow/(dy(j)*dyc(j))
        matrix(i,j,1)=1.0d0-matrix(i,j,2)-matrix(i,j,3)&
             -matrix(i,j,4)-matrix(i,j,5)
     enddo;enddo
@@ -629,23 +422,23 @@ contains
        b2s=bym**2+bxmy**2+((bz(i,j)+bz(i,j-1))/2.0d0)**2+epsi
        b2w=bxm**2+bymx**2+((bz(i,j)+bz(i-1,j))/2.0d0)**2+epsi       
        source(i,j)=te(i,j)+eta/ro(i,j)/dxc(i)/dyc(j)*(  &
-            ((te(i+1,j)+te(i,j))/2.0)**2.5*bxp*bypx/b2e* &
+            ((te(i+1,j)+te(i,j))/2.0)**hc_pow*bxp*bypx/b2e* &
             ((te(i,j+1)+te(i+1,j+1)-te(i,j-1)-te(i+1,j-1))/4.0d0)  - &
-            (((te(i,j)+te(i-1,j))/2.0)**2.5*bxm*bymx/b2w*  &
+            (((te(i,j)+te(i-1,j))/2.0)**hc_pow*bxm*bymx/b2w*  &
             ((te(i-1,j+1)+te(i,j+1)-te(i-1,j-1)-te(i,j-1))/4.0d0))  + &
-            ((te(i,j+1)+te(i,j))/2.0)**2.5*byp*bxpy/b2n*  &
+            ((te(i,j+1)+te(i,j))/2.0)**hc_pow*byp*bxpy/b2n*  &
             ((te(i+1,j)+te(i+1,j+1)-te(i-1,j)-te(i-1,j+1))/4.0d0)  - &
-            (((te(i,j)+te(i,j-1))/2.0)**2.5*bym*bxmy/b2s*  &
+            (((te(i,j)+te(i,j-1))/2.0)**hc_pow*bym*bxmy/b2s*  &
             ((te(i+1,j-1)+te(i+1,j)-te(i-1,j-1)-te(i-1,j))/4.0d0)))
        !set Matrix
        matrix(i,j,2)=-eta/(dx(i-1)*dxc(i))/ro(i,j) &
-            *((te(i-1,j)+te(i,j))/2)**2.5d0*bxm**2/b2w
+            *((te(i-1,j)+te(i,j))/2)**hc_pow*bxm**2/b2w
        matrix(i,j,3)=-eta/(dx(i)*dxc(i))/ro(i,j)  &
-            *((te(i+1,j)+te(i,j))/2)**2.5d0*bxp**2/b2e
+            *((te(i+1,j)+te(i,j))/2)**hc_pow*bxp**2/b2e
        matrix(i,j,4)=-eta/(dy(j-1)*dyc(j))/ro(i,j) &
-            *((te(i,j)+te(i,j-1))/2)**2.5d0*bym**2/b2s
-       matrix(i,j,5)=-eta*dt/(dy(j)*dyc(j))/ro(i,j) &
-            *((te(i,j)+te(i,j+1))/2)**2.5d0*byp**2/b2n
+            *((te(i,j)+te(i,j-1))/2)**hc_pow*bym**2/b2s
+       matrix(i,j,5)=-eta/(dy(j)*dyc(j))/ro(i,j) &
+            *((te(i,j)+te(i,j+1))/2)**hc_pow*byp**2/b2n
        matrix(i,j,1)=1.0-(matrix(i,j,2)+matrix(i,j,3)+matrix(i,j,4)+matrix(i,j,5))
     enddo;enddo
     
@@ -710,6 +503,9 @@ contains
        te_xp25=te_xp*te_xp*sqrt(te_xp)
        te_ym25=te_ym*te_ym*sqrt(te_ym)
        te_yp25=te_yp*te_yp*sqrt(te_yp)
+       if(hc_type.eq.0) then   !(constant conductivity)
+          te_xm25=1.d0 ; te_xp25=1.d0 ; te_ym25=1.d0 ; te_yp25=1.d0
+       endif
     
        bxxl=-eta*te_xm25*nxl*nxl/dxc(i)/dx(i-1)
        bxxr=-eta*te_xp25*nxr*nxr/dxc(i)/dx(i)
@@ -814,6 +610,9 @@ contains
        te_xp25=te_xp*te_xp*sqrt(te_xp)
        te_ym25=te_ym*te_ym*sqrt(te_ym)
        te_yp25=te_yp*te_yp*sqrt(te_yp)
+       if(hc_type.eq.0) then   !(constant conductivity)
+          te_xm25=1.d0 ; te_xp25=1.d0 ; te_ym25=1.d0 ; te_yp25=1.d0
+       endif
 
        dTdx_l=(te(i,j,k)-te(i-1,j,k))/dx(i-1)
        dTdx_r=(te(i+1,j,k)-te(i,j,k))/dx(i)

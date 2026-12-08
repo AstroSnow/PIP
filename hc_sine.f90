@@ -1,0 +1,46 @@
+subroutine hc_sine
+!====================================================================
+! Heat-conduction test (flag_ini='hc_sine'), HD or MHD, 1D or 2D, unit box.
+! rho = 1, te = gm p/rho = 1 + A f(x,y), v = 0; MHD: B = (1,0,0) (field-aligned
+! conduction along x; in 2D use flag_eqs=HD for isotropic conduction).
+!   debug_parameter = 0: f = sin(2 pi x) [* sin(2 pi y) in 2D, HD], periodic boundaries
+!   debug_parameter = 1: f = cos(pi x), zero-flux (free) boundaries in x
+! A = 1e-2. With constant conductivity (hc_type=0) the mode decays as
+! exp(-gm (gm-1) kapper k^2 t), k^2 = (2 pi)^2 [2 (2 pi)^2 in 2D], pi^2 for the cosine.
+!====================================================================
+  use parameters,only:pi
+  use globalvar,only:ix,jx,kx,flag_bnd,dtout,tend,flag_mhd,gm,ndim,x,y,debug_parameter
+  use model_rot, only:set_coordinate,setcq
+  implicit none
+  double precision :: ro_m(ix,jx,kx),vx_m(ix,jx,kx),vy_m(ix,jx,kx),vz_m(ix,jx,kx),P_m(ix,jx,kx)
+  double precision :: B_x(ix,jx,kx),B_y(ix,jx,kx),B_z(ix,jx,kx)
+  double precision :: ro_h(ix,jx,kx),vx_h(ix,jx,kx),vy_h(ix,jx,kx),vz_h(ix,jx,kx),P_h(ix,jx,kx)
+  double precision :: start(3),end(3),amp,te
+  integer :: i,j,n
+  amp=1.d-2
+  start=0.d0 ; end=1.d0
+  call set_coordinate(start,end)
+  do n=1,6
+     if(flag_bnd(n).eq.-1) flag_bnd(n)=1
+  enddo
+  if(debug_parameter.gt.0.5d0) then
+     flag_bnd(1)=10 ; flag_bnd(2)=10
+  endif
+  do j=1,jx; do i=1,ix
+     if(debug_parameter.gt.0.5d0) then
+        te=1.d0+amp*cos(pi*x(i))
+     else if(ndim.ge.2 .and. flag_mhd.eq.0) then
+        te=1.d0+amp*sin(2.d0*pi*x(i))*sin(2.d0*pi*y(j))
+     else
+        te=1.d0+amp*sin(2.d0*pi*x(i))
+     endif
+     ro_m(i,j,:)=1.d0 ; P_m(i,j,:)=te/gm
+  enddo; enddo
+  vx_m=0.d0 ; vy_m=0.d0 ; vz_m=0.d0
+  B_x=0.d0 ; B_y=0.d0 ; B_z=0.d0
+  if(flag_mhd.eq.1) B_x=1.d0
+  ro_h=ro_m ; P_h=P_m ; vx_h=0.d0 ; vy_h=0.d0 ; vz_h=0.d0
+  call setcq(ro_m,vx_m,vy_m,vz_m,P_m,B_x,B_y,B_z,ro_h,vx_h,vy_h,vz_h,P_h)
+  if(tend.lt.0.0) tend=0.01d0
+  if(dtout.lt.0.0) dtout=tend/10.d0
+end subroutine hc_sine

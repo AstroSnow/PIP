@@ -16,7 +16,7 @@ OBJECTS = rand_compat.o Util_rot.o BMP_rot.o Matrix_rot.o \
 	MRI.o disk_flare.o mass_load_prom.o KHnlev.o KHtube.o\
 	Initial_rot.o  main.o relax_prom.o relax_prom2.o procedures.o hsstatic.o\
 	resonator.o ionrectest.o  Complete_spectrum.o shock_tube_stab.o shock_tube_stab2.o \
-	shock_tube_stab3.o shock_tube_photon.o kink_wave.o RMI.o kink_instability.o jetcrosssection.o HC_tests.o tracer_adv.o nei_relax.o nei_wave.o nei_cond.o nei_atmos.o
+	shock_tube_stab3.o shock_tube_photon.o kink_wave.o RMI.o kink_instability.o jetcrosssection.o HC_tests.o tracer_adv.o nei_relax.o nei_wave.o nei_cond.o nei_atmos.o hc_sine.o
 MOD_FILES = rand_compat.mod util_rot.mod globalvar.mod parameters.mod \
 	scheme_rot.mod hc_rot.mod \
 	res_rot.mod gra_rot.mod pip_rot.mod nei_rot.mod nei_elements.mod visc_rot.mod\

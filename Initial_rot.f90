@@ -146,6 +146,8 @@ contains
           call nei_relax
        case('nei_atmos')
           call nei_atmos
+       case('hc_sine')
+          call hc_sine
        case('nei_wave')
           call nei_wave
        case('nei_cond')

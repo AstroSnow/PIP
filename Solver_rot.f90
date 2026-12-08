@@ -50,7 +50,21 @@ contains
     double precision :: dt_coll(t_order)
     integer :: istep
 
-    
+
+    !! Heat conduction with super timestepping: first half step (Strang splitting:
+    !! half conduction, MHD step, half conduction). It must come before U_h0, U_m0
+    !! are saved: the RK stages are built from them, so an update inside the first
+    !! stage was lost (only half the conduction was applied before).
+    if(flag_heat.eq.1 .and. hc_integ.eq.2) then
+       select case(flag_mhd)
+       case(0)
+          call HC_STS(U_h,nvar_h,dt,0,0)
+       case(1)
+          call HC_STS(U_m,nvar_m,dt,1,0)
+       end select
+       call PIPbnd(U_h,U_m,0)
+    endif
+
     U_m0=U_m
     U_h0=U_h
 
@@ -186,16 +200,7 @@ contains
     double precision dt_sub,c0,c1
     integer i,j
 
-    !! Heat conduction using super timestepping: first half step
-    if(istep.eq.1 .and. flag_heat.eq.1 .and. hc_integ.eq.2) then
-!       print*,'first step'
-       select case(flag_mhd)
-       case(0)
-          call HC_STS(U_h,nvar_h,dt,0,0)
-       case(1)
-          call HC_STS(U_m,nvar_m,dt,1,0)
-       end select
-    endif
+    !! (super timestepping, first half step: in run_solver)
 
     !! MHD/HD step
     if (flag_hc_test.ne.1) then !! For heat conduction test
