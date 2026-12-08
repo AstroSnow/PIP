@@ -5,9 +5,12 @@ Fixed issues are in the git history; this file lists what is still open.
 
 ## Heat conduction
 
-- The implicit solver (`hc_integ=1`) is backward Euler (first order in time) and
-  1D/2D only (stops in 3D). The conductivities (and saturation factors) are taken
-  from the temperature at the start of the step.
+- The implicit solver (`hc_integ=1`) is 1D/2D only (stops in 3D). Default
+  `hc_order=2`: TR-BDF2 half steps before and after the MHD step with Picard
+  iteration on the conductivities (second order; ~3-4x the cost of `hc_order=1`,
+  backward Euler with the start-of-step conductivities, first order). Where a
+  stage would give a non-positive temperature the half step is substepped (up to
+  8), then done by backward Euler.
 - Heat-flux saturation (`hc_sat`, default 1) assumes fully ionised hydrogen for
   n_e (n_e = n_H); with NEI or partial ionisation q_sat is overestimated.
 - The conductivity is Spitzer (fully ionised) also in partially ionised gas.

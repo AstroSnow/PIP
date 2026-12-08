@@ -88,59 +88,37 @@ contains
     end select
   end subroutine initialize_HC
 
-  subroutine HC(U,nvar,mhd)
-    integer,intent(in)::nvar,mhd
-    double precision,intent(inout)::U(ix,jx,kx,nvar)
-    double precision ro(ix,jx,kx),pr(ix,jx,kx),te(ix,jx,kx),roc(ix,jx,kx)
-    double precision vx(ix,jx,kx),vy(ix,jx,kx),vz(ix,jx,kx)
-    double precision bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx)
-    double precision matrix(ix,jx,kx,n_hc),source(ix,jx,kx)
-    integer count
-
-
-    if(mhd.eq.1) then
-       call cq2pv_mhd(ro,vx,vy,vz,pr,bx,by,bz,U)
-    else
-       call cq2pv_hd(ro,vx,vy,vz,pr,U)
-    endif
-
-    call hc_rho_c(U,nvar,ro,roc)
-    te=gm*(pr/roc)    
-
-    !set matrix and source term
-    if(total_prc.ge.2) then
-       call mpiBND(roc,2)
-       call mpiBND(te,2)
-       call mpiBND(bx,2)
-       call mpiBND(by,2)
-       call mpiBND(bz,2)
-    endif
-
-    if(mhd.ne.1) then
-       bx=0.d0 ; by=0.d0 ; bz=0.d0
-    endif
-    !! time step of the matrices; saturation factors of the face conductivities from the
-    !! temperature at the start of the step (hc_satf, cal_hc_flux)
-    hc_dt=dt
+  !! Matrix M = I - h L(tc) and source S = tc + h C(tc) of the implicit conduction step
+  !! for the coefficient temperature tc and step h (C: the explicit cross terms of the
+  !! 5-point MHD matrix, else 0), with the saturation factors of tc and the zero-flux
+  !! physical boundaries folded in. bx,by,bz: field (zero for HD).
+  subroutine hc_build(matrix,source,ro,roc,tc,bx,by,bz,mhd,h)
+    integer,intent(in)::mhd
+    double precision,intent(in)::ro(ix,jx,kx),roc(ix,jx,kx),tc(ix,jx,kx),h
+    double precision,intent(in)::bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx)
+    double precision,intent(out)::matrix(ix,jx,kx,n_hc),source(ix,jx,kx)
+    double precision::b1(ix,jx,kx),b2(ix,jx,kx),b3(ix,jx,kx)
+    hc_dt=h
     hc_satf=1.d0
-    if(hc_sat.gt.0.d0) call hc_set_satf(ro,te,bx,by,bz)
+    if(hc_sat.gt.0.d0) call hc_set_satf(ro,tc,bx,by,bz)
     select case(ndim)
     case(1)
+       b1=bx ; b2=by ; b3=bz
        if(mhd.ne.1) then
-          bx=1.d0 ; by=0.d0 ; bz=0.d0     !(isotropic)
+          b1=1.d0 ; b2=0.d0 ; b3=0.d0     !(isotropic)
        endif
-       call set_matrix_source_1D(matrix,source,roc,te,bx,by,bz)
+       call set_matrix_source_1D(matrix,source,roc,tc,b1,b2,b3)
     case(2)
        if(mhd.eq.1) then
           select case(hc_split)
           case(1)
-             call set_matrix_source_MHD2D5(matrix,source,roc,te,bx,by,bz)
+             call set_matrix_source_MHD2D5(matrix,source,roc,tc,bx,by,bz)
           case(2)
-             call set_matrix_source_MHD2D9(matrix,source,roc,te,bx,by,bz)
+             call set_matrix_source_MHD2D9(matrix,source,roc,tc,bx,by,bz)
           end select
        else
           matrix=0.d0
-          call set_matrix_source_2D(matrix,source,roc,te)
+          call set_matrix_source_2D(matrix,source,roc,tc)
        endif
     case default
        if(my_rank.eq.0) print*,'HC: the implicit conduction solver (hc_integ=1) is not implemented in 3D'
@@ -148,23 +126,178 @@ contains
     end select
     !set boundary condition of matrix (zero flux at physical boundaries)
     call set_matrix_boundary(matrix)
+  end subroutine hc_build
 
-    !iteration schemes
+  !! Solve matrix x = rhs (x: initial guess in, solution out), counting the iterations
+  subroutine hc_solve(matrix,x,rhs)
+    double precision,intent(in)::matrix(ix,jx,kx,n_hc)
+    double precision,intent(inout)::x(ix,jx,kx),rhs(ix,jx,kx)
+    integer count
     select case(hc_sch)
     case(1)
-       call SOR(matrix,te,source,count)
+       call SOR(matrix,x,rhs,count)
     case(2)
-       call BiCGstab(matrix,te,source,count)
+       call BiCGstab(matrix,x,rhs,count)
     end select
     total_iter=total_iter+count
-    !back to conservative
+  end subroutine hc_solve
+
+  !! Primitive variables, heat-capacity density and temperature te = gm p/roc for conduction
+  subroutine hc_prim(U,nvar,mhd,ro,vx,vy,vz,pr,bx,by,bz,roc,te)
+    integer,intent(in)::nvar,mhd
+    double precision,intent(inout)::U(ix,jx,kx,nvar)
+    double precision,intent(out)::ro(ix,jx,kx),vx(ix,jx,kx),vy(ix,jx,kx),vz(ix,jx,kx),pr(ix,jx,kx)
+    double precision,intent(out)::bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx),roc(ix,jx,kx),te(ix,jx,kx)
+    if(mhd.eq.1) then
+       call cq2pv_mhd(ro,vx,vy,vz,pr,bx,by,bz,U)
+    else
+       call cq2pv_hd(ro,vx,vy,vz,pr,U)
+       bx=0.d0 ; by=0.d0 ; bz=0.d0
+    endif
+    call hc_rho_c(U,nvar,ro,roc)
+    te=gm*(pr/roc)
+    if(total_prc.ge.2) then
+       call mpiBND(roc,2)
+       call mpiBND(te,2)
+       call mpiBND(bx,2)
+       call mpiBND(by,2)
+       call mpiBND(bz,2)
+       call mpiBND(ro,2)
+    endif
+  end subroutine hc_prim
+
+  !! Back to the conserved variables with the new temperature (thermal energy changes)
+  subroutine hc_back(U,mhd,ro,vx,vy,vz,te,bx,by,bz,roc)
+    integer,intent(in)::mhd
+    double precision,intent(inout)::U(:,:,:,:)
+    double precision,intent(inout)::ro(ix,jx,kx),vx(ix,jx,kx),vy(ix,jx,kx),vz(ix,jx,kx),te(ix,jx,kx)
+    double precision,intent(inout)::bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx),roc(ix,jx,kx)
+    double precision::pr(ix,jx,kx)
     pr=(te*roc)/gm
     if(mhd.eq.1) then
        call pv2cq_mhd(ro,vx,vy,vz,pr,bx,by,bz,U)
     else
        call pv2cq_hd(ro,vx,vy,vz,pr,U)
     endif
+  end subroutine hc_back
+
+  !! Implicit conduction over dt, backward Euler (hc_order=1, after the MHD step):
+  !! (I - dt L(te0)) te = te0 (+ dt C(te0)), coefficients from the start of the step
+  subroutine HC(U,nvar,mhd)
+    integer,intent(in)::nvar,mhd
+    double precision,intent(inout)::U(ix,jx,kx,nvar)
+    double precision ro(ix,jx,kx),pr(ix,jx,kx),te(ix,jx,kx),roc(ix,jx,kx)
+    double precision vx(ix,jx,kx),vy(ix,jx,kx),vz(ix,jx,kx)
+    double precision bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx)
+    double precision matrix(ix,jx,kx,n_hc),source(ix,jx,kx)
+    call hc_prim(U,nvar,mhd,ro,vx,vy,vz,pr,bx,by,bz,roc,te)
+    call hc_build(matrix,source,ro,roc,te,bx,by,bz,mhd,dt)
+    call hc_solve(matrix,te,source)
+    call hc_back(U,mhd,ro,vx,vy,vz,te,bx,by,bz,roc)
   end subroutine HC
+
+  !! Implicit conduction over h, second order (hc_order=2; called for dt/2 before and
+  !! after the MHD step, Strang splitting): TR-BDF2 (Bank et al. 1985), g = 2-sqrt(2),
+  !!   T* = T0 + (g h/2)(f(T0) + f(T*)),
+  !!   T1 = [T* - (1-g)^2 T0]/(g(2-g)) + h (1-g)/(2-g) f(T1),
+  !! f(T) = L(T) T + C(T). Each stage is solved by Picard iteration on the coefficients
+  !! (conductivity, saturation, cross terms) at the current iterate: with M, S built at
+  !! tc for the stage length hs, M T = rhs + (S - tc), and f(T) = (S - M T)/hs at tc = T.
+  !! Every solve conserves the energy (flux form), converged or not.
+  subroutine HC_TRBDF2(U,nvar,mhd,h)
+    integer,intent(in)::nvar,mhd
+    double precision,intent(inout)::U(ix,jx,kx,nvar)
+    double precision,intent(in)::h
+    double precision ro(ix,jx,kx),pr(ix,jx,kx),te0(ix,jx,kx),roc(ix,jx,kx)
+    double precision vx(ix,jx,kx),vy(ix,jx,kx),vz(ix,jx,kx)
+    double precision bx(ix,jx,kx),by(ix,jx,kx),bz(ix,jx,kx)
+    double precision matrix(ix,jx,kx,n_hc),source(ix,jx,kx)
+    double precision ta(ix,jx,kx),tb(ix,jx,kx),g
+    integer nsub,isub
+    logical ok
+    integer,save::nwarn=0
+    call hc_prim(U,nvar,mhd,ro,vx,vy,vz,pr,bx,by,bz,roc,te0)
+    g=2.d0-sqrt(2.d0)
+    !! TR-BDF2 in nsub substeps; if a stage gives a non-positive temperature (the
+    !! trapezoid stage is not L-stable: undershoots at steep fronts for large steps),
+    !! the step is repeated with 2, 4, 8 substeps, then by backward Euler (positive)
+    nsub=1
+    do
+       ta=te0 ; ok=.true.
+       do isub=1,nsub
+          call trbdf2_step(ta,h/dble(nsub),tb,ok)
+          if(.not.ok) exit
+          ta=tb
+       enddo
+       if(ok .or. nsub.ge.8) exit
+       nsub=2*nsub
+    enddo
+    if(.not.ok) then
+       if(nwarn.lt.5 .and. my_rank.eq.0) print*,'HC_TRBDF2: no positive solution with 8 substeps, backward Euler'
+       nwarn=nwarn+1
+       ta=te0
+       call hc_build(matrix,source,ro,roc,ta,bx,by,bz,mhd,h)
+       call hc_solve(matrix,ta,source)
+    endif
+    call hc_back(U,mhd,ro,vx,vy,vz,ta,bx,by,bz,roc)
+
+  contains
+
+    !! one TR-BDF2 step over hh from t0 to t1; ok=.false. if a stage is not positive
+    subroutine trbdf2_step(t0,hh,t1,ok)
+      double precision,intent(in)::t0(ix,jx,kx),hh
+      double precision,intent(out)::t1(ix,jx,kx)
+      logical,intent(out)::ok
+      double precision::f0(ix,jx,kx),ts(ix,jx,kx),rhs(ix,jx,kx),h1,h2
+      h1=0.5d0*g*hh
+      h2=hh*(1.d0-g)/(2.d0-g)
+      !! f(T0)
+      call hc_build(matrix,source,ro,roc,t0,bx,by,bz,mhd,h1)
+      call hc_matvec(matrix,t0,f0)
+      f0(is:ie,js:je,ks:ke)=(source(is:ie,js:je,ks:ke)-f0(is:ie,js:je,ks:ke))/h1
+      !! stage 1 (trapezoid)
+      rhs=t0
+      rhs(is:ie,js:je,ks:ke)=t0(is:ie,js:je,ks:ke)+h1*f0(is:ie,js:je,ks:ke)
+      ts=t0
+      call hc_picard(ts,rhs,h1,ok)
+      t1=ts
+      if(.not.ok) return
+      !! stage 2 (BDF2)
+      rhs=t0
+      rhs(is:ie,js:je,ks:ke)=(ts(is:ie,js:je,ks:ke)-(1.d0-g)**2*t0(is:ie,js:je,ks:ke))/(g*(2.d0-g))
+      t1=ts
+      call hc_picard(t1,rhs,h2,ok)
+    end subroutine trbdf2_step
+
+    !! T = rhs + hs f(T) by Picard iteration (T: initial guess in, solution out);
+    !! coefficients from max(T,tiny); ok=.false. if T is not positive
+    subroutine hc_picard(t,rhs0,hs,ok)
+      double precision,intent(inout)::t(ix,jx,kx)
+      double precision,intent(in)::rhs0(ix,jx,kx),hs
+      logical,intent(out)::ok
+      double precision::tc(ix,jx,kx),b(ix,jx,kx),change,tmin
+      integer::it
+      integer,parameter::itmax=20
+      double precision,parameter::ptol=1.d-8
+      do it=1,itmax
+         tc=max(t,tiny)
+         call hc_build(matrix,source,ro,roc,tc,bx,by,bz,mhd,hs)
+         b=rhs0
+         b(is:ie,js:je,ks:ke)=rhs0(is:ie,js:je,ks:ke)+source(is:ie,js:je,ks:ke)-tc(is:ie,js:je,ks:ke)
+         call hc_solve(matrix,t,b)
+         call hc_ghost(t)
+         change=maxval(abs(t(is:ie,js:je,ks:ke)-tc(is:ie,js:je,ks:ke))/max(abs(tc(is:ie,js:je,ks:ke)),tiny))
+         if(total_prc.ge.2) change=mpi_double_interface(change,3)
+         !! constant conductivity without cross terms: linear, one solve is exact
+         if(hc_type.eq.0 .and. hc_sat.le.0.d0 .and. .not.(ndim.eq.2 .and. mhd.eq.1 .and. hc_split.eq.1)) exit
+         if(change.lt.ptol) exit
+      enddo
+      tmin=minval(t(is:ie,js:je,ks:ke))
+      if(total_prc.ge.2) tmin=mpi_double_interface(tmin,1)
+      ok=tmin.gt.0.d0
+    end subroutine hc_picard
+
+  end subroutine HC_TRBDF2
 
   !! Saturation factors hc_satf of the explicit flux (cal_hc_flux) for the temperature te
   subroutine hc_set_satf(ro,te,bx,by,bz)
