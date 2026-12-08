@@ -20,7 +20,8 @@
 # Usage:   bash sprec_reconnection.sh            (build, then start all four runs)
 # Options (environment variables):
 #   NP=64 MPIX=8 MPIY=8   MPI ranks per run (MPIX*MPIY must equal NP); per case:
-#                         NP_<case>, MPIX_<case>, MPIY_<case> (e.g. NP_eqchi=96 MPIX_eqchi=12 MPIY_eqchi=8)
+#                         NP_<case>, MPIX_<case>, MPIY_<case> (e.g. NP_eqchi=128 MPIX_eqchi=16 MPIY_eqchi=8);
+#                         N must be divisible by MPIX and MPIY (uneven blocks change the grid spacing)
 #   ETA=1.0e-4            uniform resistivity (code units, L0 V0)
 #   WIDTH=0.1             current-sheet half-width [L0]
 #   NOISE=0 NMODES=64     seed: 0 single mode, 1 broadband noise (NMODES modes, random phases)
@@ -103,6 +104,7 @@ for c in $CASES; do
   if [ -e "$d" ]; then echo "$d exists: skipped (never overwritten)"; continue; fi
   v="NP_$c"; np=${!v:-$NP}; v="MPIX_$c"; mx=${!v:-$MPIX}; v="MPIY_$c"; my=${!v:-$MPIY}
   [ $((mx*my)) -eq $np ] || { echo "$c: MPIX*MPIY ($mx*$my) must equal NP ($np)"; exit 1; }
+  [ $((N % mx)) -eq 0 ] && [ $((N % my)) -eq 0 ] || { echo "$c: N=$N must be divisible by MPIX=$mx and MPIY=$my (uneven blocks change the grid)"; exit 1; }
   mkdir -p "$d/out"
   ln -s "$SRC/atomic" "$d/atomic"; ln -s "$SRC/atmos" "$d/atmos"; ln -s "$SRC/expintcalc" "$d/expintcalc"
   mkset "$d/setting.txt" $COMMON ${CASE[$c]} mpi_x=$mx mpi_y=$my outdir="$d/out/" indir="$d/out/"
