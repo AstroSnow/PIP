@@ -9,7 +9,7 @@ module solver_rot
 !====================================================================
   use globalvar,only:ix,jx,kx,nvar_h,nvar_m,ndim,ac,xi_n,dtout,&
        flag_mpi,my_rank,nout,time,flag_sch,flag_mhd,flag_pip,eta,&
-       flag_divb,flag_grav,flag_amb,flag_artvis,flag_resi,flag_heat,&
+       flag_divb,flag_grav,flag_amb,flag_artvis,flag_resi,flag_heat,hc_order,&
        flag_visc,dt,dx,dy,dz,t_order,margin,dsc,dxc,dyc,dzc,ig,nt,x,flag_col, &
        flag_ir,no_advection,x,y,z,s_order,flag_hll,flag_time,hc_integ, &
        flag_hc_test,flag_cyl,gra,flag_damp,flag_rad,Nexcite
@@ -29,7 +29,7 @@ module solver_rot
   use Visc_rot,only:source_visc,initialize_visc
   use PIP_rot,only:set_xin,set_IR,set_collisional,source_PIP,hydrogen_excitation_update
   use Gra_rot,only:set_gravity,source_gravity
-  use HC_rot,only:HC,HC_STS,HC_SUBCYCLE
+  use HC_rot,only:HC,HC_STS,HC_SUBCYCLE,HC_TRBDF2
   use Util_rot,only:get_rotation
 
   implicit none
@@ -62,6 +62,16 @@ contains
           call HC_STS(U_h,nvar_h,dt,0,0)
        case(1)
           call HC_STS(U_m,nvar_m,dt,1,0)
+       end select
+       call PIPbnd(U_h,U_m,0)
+    endif
+    !! implicit conduction, second order (hc_order=2): first half step (Strang)
+    if(flag_heat.eq.1 .and. hc_integ.eq.1 .and. hc_order.ge.2) then
+       select case(flag_mhd)
+       case(0)
+          call HC_TRBDF2(U_h,nvar_h,0,0.5d0*dt)
+       case(1)
+          call HC_TRBDF2(U_m,nvar_m,1,0.5d0*dt)
        end select
        call PIPbnd(U_h,U_m,0)
     endif
@@ -309,12 +319,22 @@ contains
     end select
 
     if(flag_heat.eq.1 .and. hc_integ.eq.1) then
-       select case(flag_mhd)
-       case(0)
-          call HC(U_h,nvar_h,0)
-       case(1)
-          call HC(U_m,nvar_m,1)
-       end select
+       if(hc_order.ge.2) then
+          !! second half step (Strang splitting with the first, in run_solver)
+          select case(flag_mhd)
+          case(0)
+             call HC_TRBDF2(U_h,nvar_h,0,0.5d0*dt_sub)
+          case(1)
+             call HC_TRBDF2(U_m,nvar_m,1,0.5d0*dt_sub)
+          end select
+       else
+          select case(flag_mhd)
+          case(0)
+             call HC(U_h,nvar_h,0)
+          case(1)
+             call HC(U_m,nvar_m,1)
+          end select
+       endif
     endif
 
   end subroutine post_step
