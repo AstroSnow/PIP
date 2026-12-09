@@ -21,6 +21,8 @@ module io_rot
        dimsFile, dimsMem, start_stop, hdf5_offset, neighbor, ig, ion_pot,colrat,radrat,&
        n_levels,flag_photo_heating,heat_photon,cool_photon
   use mpi_rot,only:end_mpi
+  use globalvar,only:out_divb
+  use scheme_rot,only:div_cal
   use NEI_rot,only:nei_diagnostics,nei_complete,nei_rad_on,nei_cool_on,nei_cool_diag
   use NEI_elements,only:n_el,el_off,el_nst,nei_stage_name
   use IOT_rot,only:initialize_IOT,get_next_output
@@ -287,6 +289,7 @@ contains
     integer n_out, i,j
     character(8) :: Nexc_name
     double precision :: nei_T_out(ix,jx,kx),nei_ne_out(ix,jx,kx),nei_Q_out(ix,jx,kx)
+    double precision,allocatable :: divb_out(:,:,:)
 
     if(n_out.ne.0) call def_varfiles(1)
 
@@ -310,6 +313,13 @@ contains
         endif
         call write_3D_array("T_nei", nei_T_out)
         call write_3D_array("ne_nei", nei_ne_out)
+      endif
+      if(out_divb.ge.1) then  !div B (diagnostic, not read on restart)
+        allocate(divb_out(ix,jx,kx))
+        divb_out=0.d0
+        call div_cal(divb_out,U_m(:,:,:,6:8))
+        call write_3D_array("divb", divb_out)
+        deallocate(divb_out)
       endif
       if(flag_resi.ge.2) then
         if(et_sav.eq.0) call write_3D_array("et", eta)
