@@ -137,11 +137,11 @@ for c in present:
         % (c, s[0, 2], s[-1, 2], s[-1, 5], s[:, 5].max(), s[:, 7].max(), s[:, 8].max()))
 
 #---- chosen times
-tall = np.array([load(f, [])['time'] for f in files(present[0])])
+tend = min(load(files(c)[-1], [])['time'] for c in present)     # reached by all runs (some may still be running)
 if a.times:
     tsel = [float(v) for v in a.times.split(',')]
 else:
-    tsel = list(np.unique(np.round(np.linspace(tall[-1] / 4, tall[-1], 4), 3)))
+    tsel = list(np.unique(np.round(np.linspace(tend / 4, tend, 4), 3)))
 def nearest(c, t):
     fs = files(c); tt = np.array([load(f, [])['time'] for f in fs]); return fs[int(np.argmin(abs(tt - t)))]
 
