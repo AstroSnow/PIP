@@ -11,7 +11,7 @@ module model_rot
 !====================================================================
   use globalvar,only:ndim,ix,jx,kx,flag_mhd,flag_pip,ig,margin,&
        x,y,z,dx,dy,dz,dxc,dyc,dzc,flag_resi,flag_ir,flag_grav,&
-       col,db_clean,debug_direction,debug_option,debug_parameter,&
+       col,db_clean,divb_esrc,out_divb,debug_direction,debug_option,debug_parameter,&
        flag_sch,flag_artvis,flag_amb,eta_0,dtout,beta,my_rank,flag_mpi,&
        flag_divb,flag_heat,flag_ini,flag_mpi_split,flag_pip_imp,&
        U_h,U_m,s_order,flag_col,nvar_h,nvar_m,safety,t_ir,sor_omega,&
@@ -145,13 +145,16 @@ subroutine get_parameters
         read(tmp(1:ind_e-1),*)flag_IR_type
      else if(key.eq.'nlevels') then
         read(tmp(1:ind_e-1),*)n_levels
-        print*,'n_levels=',n_levels
      else if(key.eq.'t_IR') then
         read(tmp(1:ind_e-1),*)t_ir
      else if(key.eq.'pip_imp_factor') then
         read(tmp(1:ind_e-1),*)pip_imp_factor
      else if(key.eq.'db_clean') then
         read(tmp(1:ind_e-1),*)db_clean
+     else if(key.eq.'divb_esrc') then
+        read(tmp(1:ind_e-1),*)divb_esrc
+     else if(key.eq.'out_divb') then
+        read(tmp(1:ind_e-1),*)out_divb
      else if(key.eq.'b_cr') then
         read(tmp(1:ind_e-1),*)b_cr
      else if(key.eq.'theta') then
@@ -384,6 +387,7 @@ subroutine get_parameters
  !Allocate the array sizes
  subroutine allocate_vars
    if(flag_mpi.eq.0 .or.my_rank.eq.0) print *,"total grid :",ix,jx,kx
+   if(flag_mpi.eq.0 .or.my_rank.eq.0) print *,"n_levels=",n_levels    !(after set_mpi: my_rank is set)
    allocate(x(ix),dx(ix),y(jx),dy(jx),z(kx),dz(kx),dsc(max(ix,jx,kx),3),&
         dxc(ix),dyc(jx),dzc(kx))
    if(ndim.le.2) dz(1)=1.0d10

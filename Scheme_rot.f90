@@ -12,7 +12,7 @@ module scheme_rot
 !====================================================================
 
   use globalvar,only:ix,jx,kx,nvar_h,nvar_m,eta,ac,safety,&
-       pip_imp_factor,dt,db_clean,flag_b_stg,dx,dy,dz,theta,ndim,flag_divb,&
+       pip_imp_factor,dt,db_clean,divb_esrc,dxc,dyc,dzc,flag_b_stg,dx,dy,dz,theta,ndim,flag_divb,&
        flag_amb,flag_mhd,flag_pip,flag_amb,flag_mpi,flag_resi,margin,gm,&
        flag_bnd,xi_n,flag_pip_imp,nt,eta_0,gra,scl_height,s_order,flag_sch,&
        x,y,z,col,n_fraction,flag_ir,gm_rec,gm_ion,gm_rec_rad,gm_ion_rad,t_ir,mpi_pos,my_rank,&
@@ -566,7 +566,29 @@ contains
     double precision,intent(in):: dt_sub
     double precision,intent(inout)::U_m(ix,jx,kx,nvar_m)
     integer, parameter :: ps=9
+    double precision :: bgp(ix,jx,kx)
+    integer :: i,j,k
 ! divB cleaning
+    !! extended GLM energy source dE/dt = -B.grad(psi) (Dedner et al. 2002): the cleaning term
+    !! -grad(psi) in the induction equation changes B^2/2 by -B.grad(psi), which otherwise comes
+    !! out of the thermal energy (at low beta it can drive the pressure negative)
+    if(divb_esrc.ge.1) then
+       bgp=0.d0
+       do k=1,kx; do j=1,jx; do i=2,ix-1
+          bgp(i,j,k)=U_m(i,j,k,6)*(U_m(i+1,j,k,ps)-U_m(i-1,j,k,ps))/(2.d0*dxc(i))
+       enddo; enddo; enddo
+       if(ndim.ge.2) then
+          do k=1,kx; do j=2,jx-1; do i=1,ix
+             bgp(i,j,k)=bgp(i,j,k)+U_m(i,j,k,7)*(U_m(i,j+1,k,ps)-U_m(i,j-1,k,ps))/(2.d0*dyc(j))
+          enddo; enddo; enddo
+       endif
+       if(ndim.ge.3) then
+          do k=2,kx-1; do j=1,jx; do i=1,ix
+             bgp(i,j,k)=bgp(i,j,k)+U_m(i,j,k,8)*(U_m(i,j,k+1,ps)-U_m(i,j,k-1,ps))/(2.d0*dzc(k))
+          enddo; enddo; enddo
+       endif
+       U_m(:,:,:,5)=U_m(:,:,:,5)-dt_sub*bgp
+    endif
 ! source term integration for psi
      U_m(:,:,:,ps) = U_m(:,:,:,ps)*exp(-dt_sub/dt*safety*db_clean)    
     return

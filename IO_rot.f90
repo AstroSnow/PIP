@@ -21,6 +21,8 @@ module io_rot
        dimsFile, dimsMem, start_stop, hdf5_offset, neighbor, ig, ion_pot,colrat,radrat,&
        n_levels,flag_photo_heating,heat_photon,cool_photon
   use mpi_rot,only:end_mpi
+  use globalvar,only:out_divb
+  use scheme_rot,only:div_cal
   use IOT_rot,only:initialize_IOT,get_next_output
   use Util_rot,only:get_word,get_value_integer
   use HDF5
@@ -282,6 +284,7 @@ contains
   subroutine save_varfiles(n_out)
     integer n_out, i,j
     character(8) :: Nexc_name
+    double precision,allocatable :: divb_out(:,:,:)
 
     if(n_out.ne.0) call def_varfiles(1)
 
@@ -291,6 +294,13 @@ contains
           call write_3D_array(trim(file_m(i)), U_m(:,:,:,i))
         end if
       enddo
+      if(out_divb.ge.1) then  !div B (diagnostic, not read on restart)
+        allocate(divb_out(ix,jx,kx))
+        divb_out=0.d0
+        call div_cal(divb_out,U_m(:,:,:,6:8))
+        call write_3D_array("divb", divb_out)
+        deallocate(divb_out)
+      endif
       if(flag_resi.ge.2) then
         if(et_sav.eq.0) call write_3D_array("et", eta)
       endif

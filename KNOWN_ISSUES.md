@@ -21,6 +21,21 @@ Fixed issues are in the git history; this file lists what is still open.
 
 ## Numerical schemes
 
+- GLM divergence cleaning (`flag_divb=1`): the mixed GLM conserves the total energy,
+  so the change of B^2/2 by the cleaning term -grad(psi) came out of the thermal
+  energy (rate +B.grad(psi)). At low beta this drove the pressure to the floor (a
+  2D reconnection run at beta ~0.05: cells next to the current sheets cooled from
+  6500 K to 0 within one Alfven time). `divb_esrc=1` (default) adds the extended-GLM
+  energy source -B.grad(psi) (Dedner et al. 2002), so the cleaning leaves the
+  thermal energy unchanged; the total energy is then not conserved exactly (the
+  cleaned field's energy is removed). `divb_esrc=0` restores the previous behaviour.
+- The HLLD flux (flag_hll=2) with GLM uses the GLM midpoint normal field
+  bn_m = (B_nL+B_nR)/2 - (psi_R-psi_L)/(2 c_h) on both sides of the interface (as
+  OpenMHD); before, it used different left/right B_n, inconsistent with the HLLD
+  assumption of a continuous B_n (max divB dx/|B| 3-7x lower in the reconnection
+  test). The HLL flux (`hll_flux_mhd`, flag_hll=0) still uses the left/right B_n.
+- `out_divb=1` writes div B ('divb', central differences) in each output.
+
 - **SLW scheme** (`flag_sch=1`) oscillates at contact discontinuities (density
   over/undershoots by ~30% in a uniform-flow advection test): the artificial
   viscosity is switched on by velocity jumps only.

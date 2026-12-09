@@ -688,10 +688,11 @@ contains
 
 
   !! Ref: OpenMHD code developped by S. Zenitani (ver 20150325)
-  subroutine hlld_flux(v_l,v_r,flx_tmp,nvar,gm)  
+  subroutine hlld_flux(v_l0,v_r0,flx_tmp,nvar,gm)  
     implicit none
     integer,intent(in)::nvar
-    double precision,intent(in)::v_l(nvar),v_r(nvar),gm      
+    double precision,intent(in)::v_l0(nvar),v_r0(nvar),gm      
+    double precision :: v_l(nvar),v_r(nvar),bn_m,ps_m
     double precision,intent(out):: flx_tmp(nvar)
     double precision :: u_l(nvar),b2_l,pt_l,vbL,flx_l(nvar),vf_l,sl,ro_l1,sal &
          ,u_l1(nvar),vy_l1,vz_l1,sl1,ro_ls
@@ -702,6 +703,17 @@ contains
     double precision :: ch
     
    flx_tmp = 0.d0 ; flx_l = 0.d0 ; flx_r = 0.d0
+
+    !! divB cleaning (GLM, Dedner et al. 2002): first the 2x2 Riemann problem for (B_n, psi),
+    !! then the HLLD with the single normal field B_n = bn_m on both sides (HLLD assumes a
+    !! continuous B_n; as OpenMHD). Fluxes: B_n -> ps_m, psi -> ch^2 bn_m.
+    v_l=v_l0 ; v_r=v_r0
+    if(flag_divb.eq.1) then
+       ch = cmax
+       bn_m = 0.5d0*(v_l0(6)+v_r0(6)) - 0.5d0*(v_r0(9)-v_l0(9))/ch
+       ps_m = 0.5d0*(v_l0(9)+v_r0(9)) - 0.5d0*ch*(v_r0(6)-v_l0(6))
+       v_l(6) = bn_m ; v_r(6) = bn_m
+    endif
 
     call v2u_1(v_l,u_l,nvar_m,1)
     call v2u_1(v_r,u_r,nvar_m,1)    
@@ -902,9 +914,8 @@ contains
     
     !! divB cleaning
     if(flag_divb.eq.1) then
-       ch = cmax
-       flx_tmp(6) = 0.5d0 * ( u_l(9)+u_r(9) - ch * (v_r(6)-v_l(6)) )
-       flx_tmp(9) = 0.5d0 * ( ch*ch*(v_l(6)+v_r(6)) - ch * (v_r(9)-v_l(9)) )       
+       flx_tmp(6) = ps_m
+       flx_tmp(9) = ch*ch*bn_m
     endif
                 
   end subroutine hlld_flux
