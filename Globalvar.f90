@@ -55,7 +55,7 @@ use HDF5
   double precision,save::kapper,sor_omega
   double precision, save::theta,db_clean,scl_height,b_cr
   integer, save::out_divb=0 !1: write div B (central differences, code units) as 'divb' in each output
-  integer, save::divb_esrc=0 !GLM cleaning (flag_divb=1): 1 = energy source -B.grad(psi) (cleaning leaves the thermal energy unchanged)
+  integer, save::divb_esrc=1 !GLM cleaning (flag_divb=1): 1 = energy source -B.grad(psi) (cleaning leaves the thermal energy unchanged), 0 = none
   double precision, save:: safety_cnd
   !for ambipolar diffusion
   double precision,save::pip_imp_factor,eta_0,n_fraction,damp_time

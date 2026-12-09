@@ -72,7 +72,7 @@ Fixed issues are in the git history; this file lists what is still open.
   have their reactions and radiation frozen for that step (reported once per
   rank) instead of stopping the run; such cells have T = 0 and no meaningful
   ionisation state. They came from the GLM cleaning energy exchange at low beta
-  (see Numerical schemes): use `divb_esrc=1`.
+  (see Numerical schemes), which `divb_esrc=1` (default) removes.
 - `nei_heat_eq=1` recomputes the heating from the restart state on a restart;
   set `nei_heat_val` (the initial value, printed at the start of the run) when
   restarting.
@@ -88,7 +88,8 @@ Fixed issues are in the git history; this file lists what is still open.
   extended-GLM energy source -B.grad(psi) (Dedner et al. 2002), so the cleaning
   leaves the thermal energy unchanged (min eth 0.014 instead of the floor, no
   cells below 2000 K); total energy is then not conserved exactly (the cleaned
-  field's energy is removed). Default 0 (unchanged behaviour); recommended at low beta.
+  field's energy is removed). Default 1 since e69dc36+; `divb_esrc=0` restores the
+  previous behaviour (results of earlier runs).
 - The HLLD flux (flag_hll=2) with GLM now uses the GLM midpoint normal field
   bn_m = (B_nL+B_nR)/2 - (psi_R-psi_L)/(2 c_h) on both sides of the interface (as
   OpenMHD); before, it used different left/right B_n, inconsistent with the HLLD
