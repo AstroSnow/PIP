@@ -88,7 +88,7 @@ Fixed issues are in the git history; this file lists what is still open.
   extended-GLM energy source -B.grad(psi) (Dedner et al. 2002), so the cleaning
   leaves the thermal energy unchanged (min eth 0.014 instead of the floor, no
   cells below 2000 K); total energy is then not conserved exactly (the cleaned
-  field's energy is removed). Default 1 since e69dc36+; `divb_esrc=0` restores the
+  field's energy is removed). Default 1 since b75c361; `divb_esrc=0` restores the
   previous behaviour (results of earlier runs).
 - The HLLD flux (flag_hll=2) with GLM now uses the GLM midpoint normal field
   bn_m = (B_nL+B_nR)/2 - (psi_R-psi_L)/(2 c_h) on both sides of the interface (as
