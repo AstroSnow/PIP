@@ -1226,7 +1226,9 @@ do i=1,n_levels
     iegain(:,:,:)=iegain(:,:,:)+colrat(:,:,:,n_levels+1,i)*Eev(i)*nexcite(:,:,:,n_levels+1)
     !Check if excitation exists
     if (n_levels .ge. 2) then
-    do j=2,n_levels
+    !each pair i < j once (the loop over j=2,n_levels for every i counted the transitions between excited
+    !levels twice: i > j entered ieloss and iegain again with the signs reversed)
+    do j=i+1,n_levels
         !Excitation energy loss
         ieloss=ieloss+nexcite(:,:,:,i)*colrat(:,:,:,i,j)*(Eev(i)-Eev(j))
         !De-excitation energy gain
@@ -1273,7 +1275,7 @@ enddo
     elseif(mod(flag_col,2) .eq. 0) then
 	    !Energy in eV to simulation units, as the empirical ion_pot: x beta/(2 T0 k). (It was divided by this factor,
 	    !which made the n-level energy exchange (2 T0 k/beta)^2 ~ 300 times too large for beta = 0.1, T0 = 1e4 K.)
-	    enloss=(ieloss-iegain)*(beta/T0/2.d0/8.6173e-5)
+	    enloss=(ieloss-iegain)*(tfac/gm/T0/8.6173e-5) !kT0/m = tfac/gm in simulation units (beta/2 left out the electron pressure, 1+f_p)
     else
 	    print*,'option not included!'
 	    stop
@@ -1328,8 +1330,8 @@ enddo
         	photo_heat=(photo_heat)/gm/T0/8.6173e-5
             photo_cool=(photo_cool)/gm/T0/8.6173e-5
         elseif(mod(flag_col,2) .eq. 0) then
-	        photo_heat=(photo_heat)*(beta/T0/2.d0/8.6173e-5) !(was divided, as enloss above)
-            photo_cool=(photo_cool)*(beta/T0/2.d0/8.6173e-5)
+	        photo_heat=(photo_heat)*(tfac/gm/T0/8.6173e-5) !(as enloss above)
+            photo_cool=(photo_cool)*(tfac/gm/T0/8.6173e-5)
         else
 	        print*,'option not included!'
 	        stop
