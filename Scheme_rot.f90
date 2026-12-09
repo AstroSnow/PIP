@@ -12,7 +12,7 @@ module scheme_rot
 !====================================================================
 
   use globalvar,only:ix,jx,kx,nvar_h,nvar_m,eta,ac,safety,&
-       pip_imp_factor,dt,db_clean,divb_esrc,dxc,dyc,dzc,flag_b_stg,dx,dy,dz,theta,ndim,flag_divb,&
+       pip_imp_factor,dt,db_clean,divb_esrc,pulse_T,pulse_tau,time,dxc,dyc,dzc,flag_b_stg,dx,dy,dz,theta,ndim,flag_divb,&
        flag_amb,flag_mhd,flag_pip,flag_amb,flag_mpi,flag_resi,margin,gm,&
        flag_bnd,xi_n,flag_pip_imp,nt,eta_0,gra,scl_height,s_order,flag_sch,&
        x,y,z,col,n_fraction,flag_ir,gm_rec,gm_ion,gm_rec_rad,gm_ion_rad,t_ir,mpi_pos,my_rank,&
@@ -206,6 +206,8 @@ contains
     if(flag_mpi.eq.1) then
        dttemp=mpi_double_interface(dttemp,1)
     endif
+    !! NEI heating pulse: resolve it in time (at least 20 steps over pulse_tau, until 2 pulse_tau)
+    if(pulse_T.gt.0.d0 .and. time.lt.2.d0*pulse_tau) dttemp=min(dttemp,pulse_tau/20.d0)
 
     !! for divB cleaning
     if(flag_divb.ge.1) then

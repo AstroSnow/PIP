@@ -1,8 +1,7 @@
 module IOT_rot
-    use globalvar,only:start_t,flag_restart,my_rank
+    use globalvar,only:start_t,flag_restart,my_rank,out_factor
   implicit none
   double precision,save:: dt,te,tnext
-  double precision,parameter::factor=1.0d1
   integer,save:: type
 contains
   subroutine initialize_IOT(dtout,tend,output_type)
@@ -35,7 +34,7 @@ contains
           tnext=dt
        else
           get_next_output=tnext
-          if(time.ge.tnext) tnext=tnext*factor
+          if(time.ge.tnext) tnext=tnext*out_factor
        endif
     else
        get_next_output=get_free_output(nout,time)

@@ -81,6 +81,9 @@ use HDF5
   integer,save :: sp_noise=0, sp_nmodes=64
   integer,save :: nei_eqmode=0 !NEI with feedback: 1 = equilibrium ionisation (reset to equilibrium every step)
   character*200,save :: cool_file='none' !NEI passive runs: radiative loss table (atomic/radloss_*.dat)
+  !NEI heating pulse (flag_ini=nei_pulse or any NEI run): H = H0 exp(-((x-pulse_x0)/pulse_w)^2) for
+  !0 <= t < pulse_tau, H0 such that the pulse alone takes the gas at x0 to equilibrium at pulse_T [K] (0: off)
+  double precision,save :: pulse_T=0.d0, pulse_w=1.d0, pulse_tau=1.d0, pulse_x0=0.d0
   double precision,save :: nei_heat_val=0.d0 !NEI: >0 uniform fixed heating [W m^-3] instead of the initial losses (restarts)
   integer,save :: nei_heat_eq=0 !NEI: 1 = fixed heating -Q(initial state) (flag_rad=2, flag_nei_fb=1)
   integer,save :: rad_field=1 !NEI radiation field: 1 W*B_nu(rad_temp), 2 tabulated (rad_spec_file, times rad_dil)
@@ -116,6 +119,7 @@ use HDF5
 !for output
   double precision,save:: tend ! time at which the data should be output and end time of simulation
   character*200,save:: outdir,indir
+  double precision, save :: out_factor=10.d0 ! output_type=1: output times dtout*out_factor**n
   integer, save :: nout,nt,output_type ! number of times data has been output
 !  integer,allocatable,save::mf_m(:,:),mf_h(:,:)
 

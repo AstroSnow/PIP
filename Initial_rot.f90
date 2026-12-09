@@ -155,6 +155,8 @@ contains
           call nei_tscan
        case('sprec_nei')
           call sprec_nei
+       case('nei_pulse')
+          call nei_pulse
        case('smooth_adv')
           call smooth_adv
        case('riemann1d')

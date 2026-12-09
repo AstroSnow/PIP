@@ -80,6 +80,10 @@ none:nei_elements; NEI elements besides hydrogen (none, or a comma list of he,c,
 64:sp_nmodes; sprec_nei: number of noise modes (wavelengths 20/m L0, m = 1..sp_nmodes)
 0:nei_eqmode; NEI with feedback: 1 = equilibrium ionisation (populations reset to equilibrium every step at fixed thermal + ionisation energy; losses from cool_file)
 none:cool_file; NEI passive (flag_nei_fb=0) or equilibrium (nei_eqmode=1) runs: optically thin loss table n_e n_H Lambda(T) (e.g. atomic/radloss_h_he.dat), with nei_heat_eq=1 a fixed heating = initial loss
+0.0:pulse_T; NEI heating pulse: target temperature [K] (0: off); H = H0 exp(-((x-pulse_x0)/pulse_w)^2) for 0 <= t < pulse_tau, H0 = energy to take the gas at pulse_x0 to equilibrium at pulse_T (at fixed density) / pulse_tau; NEI (flag_rad=2, feedback) or equilibrium mode (nei_eqmode=1)
+1.0:pulse_w; NEI heating pulse: Gaussian half-width [L0]
+1.0:pulse_tau; NEI heating pulse: duration [t0]
+0.0:pulse_x0; NEI heating pulse: centre x [L0]
 0.0:nei_heat_val; NEI: with nei_heat_eq=1, >0 = uniform fixed heating [W m^-3] instead of the initial losses (set it on restarts)
 0:nei_heat_eq; NEI with flag_rad=2 and feedback: 1 = add a fixed heating equal to -Q of the initial state (keeps an initial equilibrium static)
 1:rad_field; NEI radiation field (flag_rad=2): 1 J = rad_dil*B_nu(rad_temp), 2 J = rad_dil*tabulated spectrum rad_spec_file

@@ -76,7 +76,8 @@ module NEI_rot
 !====================================================================
   use globalvar,only:ix,jx,kx,nvar_m,gm,T0,n0,L0,n_levels,n_tracer,i_tr0,&
        flag_nei,flag_nei_fb,nei_order,nei_tab,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
-       pr_lim,he_abund,rad_dil,rad_field,rad_spec_file,nei_heat_eq,cool_file,nei_eqmode,nei_heat_val,x,y,z
+       pr_lim,he_abund,rad_dil,rad_field,rad_spec_file,nei_heat_eq,cool_file,nei_eqmode,nei_heat_val,x,y,z,&
+       pulse_T,pulse_w,pulse_tau,pulse_x0,time
   use NEI_elements,only:n_el,el_sym,el_Z,el_mass,el_nst,el_off,el_A,nei_abund_setting
   use PIP_rot,only:get_col_ion_coeff,expintread,expint1_scaled
   use Boundary_rot,only:PIPbnd
@@ -165,6 +166,10 @@ module NEI_rot
   !! fixed heating (nei_heat_eq=1, with rad_fb): -Q of the initial state (code units),
   !! set at the first reaction step, so that the initial state is in energy balance
   double precision,allocatable,save :: nei_Hfix(:,:,:)
+  !! heating pulse (pulse_T > 0): rate profile during the pulse and the rate applied in the
+  !! present reaction step (code units)
+  double precision,allocatable,save :: nei_Hpul(:,:,:),nei_Hp(:,:,:)
+  logical,save :: pulse_on=.false.
   !! last failure of a reaction substep: 1/3 thermal energy <= 0, 2 no convergence
   integer,save :: fail_reason=0, fail_ijk(3)=1
   !! cells left by the MHD step at (or within 10x of) the thermal-energy floor
@@ -1211,6 +1216,7 @@ contains
        if(rad_fb) then
           call q_apply(Znew,rho,Qn,act)
           if(allocated(nei_Hfix)) Qn=Qn+nei_Hfix
+          if(pulse_on) Qn=Qn+nei_Hp
           where(act) Dnew=rhsD+hc*Qn
        endif
        if(single) then
@@ -1249,6 +1255,7 @@ contains
     integer::nsub,isub
     logical::ok
     if(flag_nei.le.0) return
+    if(pulse_T.gt.0.d0) call nei_pulse_set(U,dt)
     if(nei_eqmode.ge.1) then
        !! equilibrium ionisation: table losses/heating, then the equilibrium at the same
        !! thermal + ionisation energy (no rate equations, no radiative source Q)
@@ -1376,6 +1383,7 @@ contains
     endif
     do k=1,kx; do j=1,jx; do i=1,ix
        nhc=U(i,j,k,1)*n0 ; hf=cool_H(i,j,k) ; cfac=cfa(i,j,k)
+       if(pulse_on) hf=hf+nei_Hp(i,j,k)
        e0=eth(i,j,k)
        tk=cfac*e0/U(i,j,k,1)
        ql=cool_loss(nhc,tk)*fac
@@ -1510,6 +1518,50 @@ contains
          minval(-Q)*n0*mfac*gm*kboltz*T0/nei_t0,' to',maxval(-Q)*n0*mfac*gm*kboltz*T0/nei_t0,' W m^-3 (rank 0)'
   end subroutine nei_set_heating
 
+  !! Heating pulse: H(x,t) = H0 exp(-((x-pulse_x0)/pulse_w)^2) for 0 <= t < pulse_tau. On the
+  !! first call H0 is set per cell from the state: the energy (thermal + ionisation/excitation)
+  !! to take the cell to ionisation equilibrium at pulse_T at its density, / pulse_tau (in a
+  !! uniform initial state the same everywhere: the gas at x0 reaches pulse_T if nothing else
+  !! acted). Each reaction step over h (ending near the present time) applies H times the
+  !! fraction of [time-h/2, time+h/2] inside the pulse (pulse energy accurate to ~h/2).
+  subroutine nei_pulse_set(U,h)
+    double precision,intent(in)::U(ix,jx,kx,nvar_m),h
+    double precision::Ut(ix,jx,kx,nvar_m),Z(ix,jx,kx,nz),q(ix,jx,kx),ep0(ix,jx,kx),ep1(ix,jx,kx)
+    double precision::eth0(ix,jx,kx),eth1(ix,jx,kx),Tp(ix,jx,kx),rho(ix,jx,kx),fr,cnorm,fac,dE
+    integer::i
+    if(.not.allocated(nei_Hpul)) then
+       if(.not.(rad_fb .or. nei_eqmode.ge.1)) then
+          print*,'NEI heating pulse: needs NEI feedback with radiation (flag_rad=2) or equilibrium mode'
+          stop
+       endif
+       allocate(nei_Hpul(ix,jx,kx),nei_Hp(ix,jx,kx))
+       rho=U(:,:,:,1)
+       call nei_eth(U,eth0)
+       call nei_get_X(U,Z) ; call nei_epot(Z,ep0)
+       Ut=U ; Tp=pulse_T
+       call nei_equilibrium_core(Ut,Tfix=Tp,quiet=.true.)
+       call nei_get_X(Ut,Z) ; call nei_q(Z,q) ; call nei_epot(Z,ep1)
+       cnorm=T0*gm*(gm-1.d0)*mfac
+       if(n_el.gt.0) then
+          eth1=pulse_T*rho*(1.d0+asum+q)/cnorm
+       else
+          eth1=pulse_T*rho*(1.d0+q)/cnorm
+       endif
+       do i=1,ix
+          nei_Hpul(i,:,:)=max(eth1(i,:,:)+rho(i,:,:)*ep1(i,:,:)-eth0(i,:,:)-rho(i,:,:)*ep0(i,:,:),0.d0) &
+               /pulse_tau*exp(-((x(i)-pulse_x0)/pulse_w)**2)
+       enddo
+       fac=n0*mfac*gm*kboltz*T0/nei_t0
+       dE=maxval(nei_Hpul)*pulse_tau
+       if(flag_mpi.eq.1) dE=mpi_double_interface(dE,3)
+       if(flag_mpi.eq.0 .or. my_rank.eq.0) print'(a,f10.0,a,es11.4,a,es11.4,a,es11.4,a)',' NEI heating pulse: T =',pulse_T,&
+            ' K, peak energy',dE*fac*nei_t0,' J m^-3, peak rate',dE/pulse_tau*fac,' W m^-3, duration',pulse_tau*nei_t0,' s'
+    endif
+    fr=min(max((pulse_tau-(time-0.5d0*h))/max(h,1.d-300),0.d0),1.d0)
+    pulse_on=fr.gt.0.d0
+    nei_Hp=fr*nei_Hpul
+  end subroutine nei_pulse_set
+
   !! State of the cell where the last reaction substep failed (start of the step)
   subroutine nei_fail_report(U,dt)
     double precision,intent(in)::U(ix,jx,kx,nvar_m),dt
@@ -1582,6 +1634,7 @@ contains
        Q0=0.d0
        if(rad_fb) call q_apply(Z0,rho,Q0)
        if(allocated(nei_Hfix)) Q0=Q0+nei_Hfix
+       if(pulse_on) Q0=Q0+nei_Hp
        rhsD=0.5d0*g*h*Q0
        call implicit_stage(0.5d0*g*h,rhs,rhsD,Z0,D0,rho,eth0,ep0,.false.,Zs,Ds,ok,rates_ready=.true.)
        if(.not.ok) return
