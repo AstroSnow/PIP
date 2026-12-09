@@ -43,6 +43,7 @@ Orszag_Tang:flag_ini; flag for initial setting
 0:flag_amb; flag for resistive of not (Ambipolar)
 1:flag_divb; flag for divB cleaning (0: no cleaning, 1:9-wave, 2:iterative 9-wave)
 0.7 :db_clean; paramter for divb cleaning
+0:divb_esrc; GLM cleaning (flag_divb=1): 1 = add the energy source -B.grad(psi) (extended GLM, Dedner et al. 2002), so the cleaning does not change the thermal energy (robust at low beta); 0 = none
 0.1 :b_cr; paramter for divb cleaning
 -1:domain_x; optional domain length in x (code units) for ICs that support it (shock_tube_ion); <=0: IC default
 0:n_tracer; number of passive tracers rho*X (MHD only; stored in U_m after B/psi, output as tr01,tr02,...)
@@ -78,6 +79,7 @@ none:nei_elements; NEI elements besides hydrogen (none, or a comma list of he,c,
 64:sp_nmodes; sprec_nei: number of noise modes (wavelengths 20/m L0, m = 1..sp_nmodes)
 0:nei_eqmode; NEI with feedback: 1 = equilibrium ionisation (populations reset to equilibrium every step at fixed thermal + ionisation energy; losses from cool_file)
 none:cool_file; NEI passive (flag_nei_fb=0) or equilibrium (nei_eqmode=1) runs: optically thin loss table n_e n_H Lambda(T) (e.g. atomic/radloss_h_he.dat), with nei_heat_eq=1 a fixed heating = initial loss
+0.0:nei_heat_val; NEI: with nei_heat_eq=1, >0 = uniform fixed heating [W m^-3] instead of the initial losses (set it on restarts)
 0:nei_heat_eq; NEI with flag_rad=2 and feedback: 1 = add a fixed heating equal to -Q of the initial state (keeps an initial equilibrium static)
 1:rad_field; NEI radiation field (flag_rad=2): 1 J = rad_dil*B_nu(rad_temp), 2 J = rad_dil*tabulated spectrum rad_spec_file
 none:rad_spec_file; NEI tabulated mean intensity (rad_field=2): lines 'lambda[A] J_lambda[erg s^-1 cm^-2 sr^-1 A^-1]', '#' comments

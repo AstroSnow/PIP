@@ -54,6 +54,7 @@ use HDF5
   integer,save::hc_split,hc_sch,hc_max,hc_integ,hc_type,nsub_max
   double precision,save::kapper,sor_omega
   double precision, save::theta,db_clean,scl_height,b_cr
+  integer, save::divb_esrc=0 !GLM cleaning (flag_divb=1): 1 = energy source -B.grad(psi) (cleaning leaves the thermal energy unchanged)
   double precision, save:: safety_cnd
   !for ambipolar diffusion
   double precision,save::pip_imp_factor,eta_0,n_fraction,damp_time
@@ -79,6 +80,7 @@ use HDF5
   integer,save :: sp_noise=0, sp_nmodes=64
   integer,save :: nei_eqmode=0 !NEI with feedback: 1 = equilibrium ionisation (reset to equilibrium every step)
   character*200,save :: cool_file='none' !NEI passive runs: radiative loss table (atomic/radloss_*.dat)
+  double precision,save :: nei_heat_val=0.d0 !NEI: >0 uniform fixed heating [W m^-3] instead of the initial losses (restarts)
   integer,save :: nei_heat_eq=0 !NEI: 1 = fixed heating -Q(initial state) (flag_rad=2, flag_nei_fb=1)
   integer,save :: rad_field=1 !NEI radiation field: 1 W*B_nu(rad_temp), 2 tabulated (rad_spec_file, times rad_dil)
   character*200,save :: rad_spec_file=''

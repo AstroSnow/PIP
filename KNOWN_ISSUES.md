@@ -68,8 +68,35 @@ Fixed issues are in the git history; this file lists what is still open.
 - `nei_heat_eq=1` (fixed heating = -Q of the initial state) with optically thin
   radiation: the heating needed is up to ~600 W m^-3 in FAL-C (optically thin
   Lyman alpha); realistic only once the Lyman lines are optically thick.
+- Cells that the MHD step leaves at the thermal-energy floor (pr_lim/(gm-1))
+  have their reactions and radiation frozen for that step (reported once per
+  rank) instead of stopping the run; such cells have T = 0 and no meaningful
+  ionisation state. They came from the GLM cleaning energy exchange at low beta
+  (see Numerical schemes): use `divb_esrc=1`.
+- `nei_heat_eq=1` recomputes the heating from the restart state on a restart;
+  set `nei_heat_val` (the initial value, printed at the start of the run) when
+  restarting.
 
 ## Numerical schemes
+
+- GLM divergence cleaning (`flag_divb=1`) with the default mixed GLM conserves the
+  total energy, so the change of B^2/2 by the cleaning term -grad(psi) comes out
+  of the thermal energy (rate +B.grad(psi)). At low beta this can drive the
+  pressure to the floor: in the sprec_nei NEI run (beta ~0.05 locally, 1024^2)
+  B.grad(psi) reached 0.7 per t0 against eth ~0.07, and cells next to the sheets
+  cooled from 6500 K to 0 within one t0 (t = 46-47). `divb_esrc=1` adds the
+  extended-GLM energy source -B.grad(psi) (Dedner et al. 2002), so the cleaning
+  leaves the thermal energy unchanged (min eth 0.014 instead of the floor, no
+  cells below 2000 K); total energy is then not conserved exactly (the cleaned
+  field's energy is removed). Default 0 (unchanged behaviour); recommended at low beta.
+- The HLLD flux (flag_hll=2) with GLM now uses the GLM midpoint normal field
+  bn_m = (B_nL+B_nR)/2 - (psi_R-psi_L)/(2 c_h) on both sides of the interface (as
+  OpenMHD); before, it used different left/right B_n, inconsistent with the HLLD
+  assumption of a continuous B_n. The GLM fluxes are unchanged. The HLL flux
+  (`hll_flux_mhd`, flag_hll=0) still uses the left/right B_n.
+- The repository setting.txt (Orszag-Tang, SLW) with flag_sch=0 and s_order=1,
+  safety=0.8 collapses (dt -> 1e-12 at t ~ 0.06, before and after the HLLD change);
+  with s_order=2, safety=0.4 it runs.
 
 - SLW (`flag_sch=1`) artificial diffusion: the default is now the slope-limited
   diffusion of Rempel (2014) on primitive variables (`artvis_type=1`, `artvis_h=1`,

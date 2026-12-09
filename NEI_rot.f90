@@ -76,7 +76,7 @@ module NEI_rot
 !====================================================================
   use globalvar,only:ix,jx,kx,nvar_m,gm,T0,n0,L0,n_levels,n_tracer,i_tr0,&
        flag_nei,flag_nei_fb,nei_order,nei_tab,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
-       pr_lim,he_abund,rad_dil,rad_field,rad_spec_file,nei_heat_eq,cool_file,nei_eqmode
+       pr_lim,he_abund,rad_dil,rad_field,rad_spec_file,nei_heat_eq,cool_file,nei_eqmode,nei_heat_val,x,y,z
   use NEI_elements,only:n_el,el_sym,el_Z,el_mass,el_nst,el_off,el_A,nei_abund_setting
   use PIP_rot,only:get_col_ion_coeff,expintread,expint1_scaled
   use Boundary_rot,only:PIPbnd
@@ -165,6 +165,13 @@ module NEI_rot
   !! fixed heating (nei_heat_eq=1, with rad_fb): -Q of the initial state (code units),
   !! set at the first reaction step, so that the initial state is in energy balance
   double precision,allocatable,save :: nei_Hfix(:,:,:)
+  !! last failure of a reaction substep: 1/3 thermal energy <= 0, 2 no convergence
+  integer,save :: fail_reason=0, fail_ijk(3)=1
+  !! cells left by the MHD step at (or within 10x of) the thermal-energy floor
+  !! pr_lim/(gm-1): their reactions (and radiation) are frozen for the step
+  logical,allocatable,save :: nei_frz(:,:,:)
+  integer,save :: nei_nfrz=0
+  double precision,save :: fail_val=0.d0
   !! table cooling (cool_file, passive runs): log10 T, log10 Lambda [W m^3], n_e/n_H;
   !! fixed heating (code units)
   logical,save :: cool_on=.false.
@@ -1147,13 +1154,17 @@ contains
     logical,intent(in),optional::act(ix,jx,kx)
     double precision::eth(ix,jx,kx),ep(ix,jx,kx),Tphys(ix,jx,kx),q(ix,jx,kx)
     ok=.true.
+    if(.not.allocated(nei_frz)) then
+       allocate(nei_frz(ix,jx,kx)) ; nei_frz=.false.
+    endif
     eth=eth0
     if(flag_nei_fb.ge.1) then
        call nei_epot(Z,ep)
        eth=eth0-rho*(ep-ep0)
        if(rad_fb) eth=eth+D
-       if(minval(eth).le.pr_lim/(gm-1.d0)) then
+       if(any(eth.le.pr_lim/(gm-1.d0) .and. .not.nei_frz)) then
           ok=.false.
+          fail_reason=1 ; fail_ijk=minloc(eth,mask=.not.nei_frz) ; fail_val=minval(eth,mask=.not.nei_frz)
           return
        endif
     endif
@@ -1187,6 +1198,7 @@ contains
     Dnew=Dguess
     Qn=0.d0
     act=.true.
+    if(allocated(nei_frz)) act=.not.nei_frz
     do it=1,fb_itmax
        ok=.true.
        if(it.gt.1 .or. .not.present(rates_ready)) then
@@ -1223,6 +1235,7 @@ contains
        if(.not.any(act)) return
     enddo
     ok=.false.
+    fail_reason=2 ; fail_ijk=maxloc(change,mask=act) ; fail_val=maxval(change,mask=act)
   end subroutine implicit_stage
 
   !! Advance the ionisation state over dt (nei_order=1: call once per step
@@ -1257,6 +1270,7 @@ contains
        nsub=2*nsub
        if(nsub.gt.fb_maxsub) then
           print*,'NEI reaction step failed with',fb_maxsub,' substeps on rank',my_rank
+          call nei_fail_report(U,dt)
           stop
        endif
     enddo
@@ -1349,7 +1363,10 @@ contains
     fac=nei_t0/(n0*mfac*gm*kboltz*T0)
     if(.not.allocated(cool_H)) then
        allocate(cool_H(ix,jx,kx)) ; cool_H=0.d0
-       if(nei_heat_eq.ge.1) then
+       if(nei_heat_eq.ge.1 .and. nei_heat_val.gt.0.d0) then
+          cool_H=nei_heat_val*fac
+          if(flag_mpi.eq.0 .or. my_rank.eq.0) print'(a,es11.4,a)',' NEI: fixed heating (nei_heat_val)',nei_heat_val,' W m^-3'
+       else if(nei_heat_eq.ge.1) then
           do k=1,kx; do j=1,jx; do i=1,ix
              cool_H(i,j,k)=cool_loss(U(i,j,k,1)*n0,cfa(i,j,k)*eth(i,j,k)/U(i,j,k,1))*fac
           enddo; enddo; enddo
@@ -1475,6 +1492,12 @@ contains
     double precision::Z(ix,jx,kx,nz),D0(ix,jx,kx),eth0(ix,jx,kx),ep0(ix,jx,kx),Q(ix,jx,kx)
     logical::ok
     allocate(nei_Hfix(ix,jx,kx))
+    if(nei_heat_val.gt.0.d0) then
+       !! given uniform heating [W m^-3] (e.g. on a restart, where the state is not the initial one)
+       nei_Hfix=nei_heat_val*nei_t0/(n0*mfac*gm*kboltz*T0)
+       if(flag_mpi.eq.0 .or. my_rank.eq.0) print'(a,es11.4,a)',' NEI: fixed heating (nei_heat_val)',nei_heat_val,' W m^-3'
+       return
+    endif
     call nei_get_X(U,Z)
     call nei_eth(U,eth0)
     call nei_epot(Z,ep0)
@@ -1486,6 +1509,24 @@ contains
     if(flag_mpi.eq.0 .or. my_rank.eq.0) print'(a,es11.4,a,es11.4,a)',' NEI: fixed heating H = -Q(initial state), range',&
          minval(-Q)*n0*mfac*gm*kboltz*T0/nei_t0,' to',maxval(-Q)*n0*mfac*gm*kboltz*T0/nei_t0,' W m^-3 (rank 0)'
   end subroutine nei_set_heating
+
+  !! State of the cell where the last reaction substep failed (start of the step)
+  subroutine nei_fail_report(U,dt)
+    double precision,intent(in)::U(ix,jx,kx,nvar_m),dt
+    double precision::Zf(ix,jx,kx,nz),q(ix,jx,kx),eth(ix,jx,kx),T(ix,jx,kx)
+    integer::i,j,k
+    character(len=40)::why(3)
+    why=[character(len=40)::'thermal energy <= 0 (stage)','no convergence of the iteration',&
+         'thermal energy <= 0 (end of step)']
+    i=fail_ijk(1) ; j=fail_ijk(2) ; k=fail_ijk(3)
+    call nei_get_X(U,Zf) ; call nei_q(Zf,q) ; call nei_eth(U,eth) ; call nei_T_raw(U(:,:,:,1),eth,q,T)
+    print'(a,i6,a,a,a,es11.3)',' NEI failure on rank',my_rank,': ',trim(why(max(1,min(3,fail_reason)))),', value',fail_val
+    print'(a,3i5,a,3f10.4,a,es11.4)',' cell',i,j,k,' at x,y,z =',x(i),y(j),z(k),'  dt (code) =',dt
+    print'(a,es12.5,a,es12.5,a,es12.5,a,f12.1,a,es12.5)',' rho',U(i,j,k,1),' eth',eth(i,j,k),' q',q(i,j,k),&
+         ' T [K]',T(i,j,k),'  n_e [m^-3]',q(i,j,k)*U(i,j,k,1)*n0
+    print'(a,20es11.3)',' fractions',Zf(i,j,k,:)
+    if(allocated(nei_Hfix)) print'(a,es12.4,a)',' fixed heating',nei_Hfix(i,j,k),' (code)'
+  end subroutine nei_fail_report
 
   !! Complete the pending reaction half step (before an output or the end)
   subroutine nei_complete(U_h,U_m)
@@ -1515,11 +1556,20 @@ contains
     double precision::rhs(ix,jx,kx,nz),F0(ix,jx,kx,nz)
     double precision::eth0(ix,jx,kx),ep0(ix,jx,kx),ep(ix,jx,kx),rho(ix,jx,kx),g
     double precision::D0(ix,jx,kx),Ds(ix,jx,kx),D1(ix,jx,kx),rhsD(ix,jx,kx),Q0(ix,jx,kx)
+    integer::n
     rho=U(:,:,:,1)
     call nei_get_X(U,Z0)
     call nei_eth(U,eth0)
     call nei_epot(Z0,ep0)
     D0=0.d0 ; D1=0.d0
+    if(.not.allocated(nei_frz)) allocate(nei_frz(ix,jx,kx))
+    nei_frz=.false.
+    if(flag_nei_fb.ge.1) nei_frz=eth0.le.10.d0*pr_lim/(gm-1.d0)
+    if(any(nei_frz)) then
+       if(nei_nfrz.eq.0) print'(a,i6,a,i6,a)',' NEI: rank',my_rank,':',count(nei_frz),&
+            ' cell(s) at the thermal-energy floor (from the MHD step): reactions frozen there (reported once per rank)'
+       nei_nfrz=nei_nfrz+count(nei_frz)
+    endif
     if(nei_order.le.1) then
        call implicit_stage(h,Z0,D0,Z0,D0,rho,eth0,ep0,flag_nei_fb.le.0,Z1,D1,ok)
        if(.not.ok) return
@@ -1541,10 +1591,16 @@ contains
        if(.not.ok) return
     endif
     if(flag_nei_fb.ge.1) then
+       do n=1,nz
+          where(nei_frz) Z1(:,:,:,n)=Z0(:,:,:,n)
+       enddo
+       where(nei_frz) D1=0.d0
        call nei_epot(Z1,ep)
        if(.not.rad_fb) D1=0.d0
-       if(minval(eth0-rho*(ep-ep0)+D1).le.pr_lim/(gm-1.d0)) then
+       if(any(eth0-rho*(ep-ep0)+D1.le.pr_lim/(gm-1.d0) .and. .not.nei_frz)) then
           ok=.false.
+          fail_reason=3 ; fail_ijk=minloc(eth0-rho*(ep-ep0)+D1,mask=.not.nei_frz)
+          fail_val=minval(eth0-rho*(ep-ep0)+D1,mask=.not.nei_frz)
           return
        endif
        U(:,:,:,5)=U(:,:,:,5)-rho*(ep-ep0)
