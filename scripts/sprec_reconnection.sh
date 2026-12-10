@@ -26,6 +26,9 @@
 #   BETA=0.1              plasma beta of the equilibrium gas; T_norm = 9.7254e4*0.1/BETA keeps T_init = 1e4 K
 #                         (lower beta: stronger field, v_A = 36.6 km/s*sqrt(0.1/BETA), t0 = 2.73 s*sqrt(BETA/0.1))
 #   WIDTH=0.1             current-sheet half-width [L0]
+#   SCHEME=hlld           hlld: 2nd-order HLLD (flag_sch=0); slw: 4th-order SLW with slope-limited diffusion
+#                         (flag_sch=1, artvis_type=1; H=1.5 OSC=0.25 are artvis_h, artvis_osc). At low beta the
+#                         HLLD branch drives cells to the pressure floor (KNOWN_ISSUES); SLW is ~1.5x faster.
 #   NOISE=0 NMODES=64     seed: 0 single mode, 1 broadband noise (NMODES modes, random phases)
 #   EPS=1.0e-3            seed amplitude (vector potential)
 #   TAG=""                appended to the run folder names (e.g. TAG=_set2)
@@ -49,7 +52,7 @@ COMMIT=${COMMIT:-b75c361}
 SRC=${SRC:-$PWD/PIP_sprec_src}
 RUNS=${RUNS:-$PWD/sprec_runs}
 NP=${NP:-64}; MPIX=${MPIX:-8}; MPIY=${MPIY:-8}
-BETA=${BETA:-0.1}; TNORM=$(python3 -c "print('%.6e' % (9.7254e4*0.1/float('$BETA')))"); ETA=${ETA:-1.0e-4}; WIDTH=${WIDTH:-0.1}; NOISE=${NOISE:-0}; NMODES=${NMODES:-64}; EPS=${EPS:-1.0e-3}; TAG=${TAG:-}
+SCHEME=${SCHEME:-hlld}; H=${H:-1.5}; OSC=${OSC:-0.25}; BETA=${BETA:-0.1}; TNORM=$(python3 -c "print('%.6e' % (9.7254e4*0.1/float('$BETA')))"); ETA=${ETA:-1.0e-4}; WIDTH=${WIDTH:-0.1}; NOISE=${NOISE:-0}; NMODES=${NMODES:-64}; EPS=${EPS:-1.0e-3}; TAG=${TAG:-}
 N=${N:-1024}; TEND=${TEND:-60}; DTOUT=${DTOUT:-1}
 CASES=${CASES:-"ideal eqchi eqnei nei"}
 MODE=${MODE:-parallel}
@@ -86,8 +89,13 @@ for k, v in kv.items():
 open(out, 'w').write('\n'.join(lines) + '\n')
 PY
 }
+case $SCHEME in
+  hlld) SCHEME_SET="flag_sch=0 flag_hll=2 flag_artvis=-1";;
+  slw)  SCHEME_SET="flag_sch=1 flag_hll=2 flag_artvis=1 artvis_type=1 artvis_h=$H artvis_osc=$OSC";;
+  *) echo "SCHEME must be hlld or slw"; exit 1;;
+esac
 COMMON="flag_ini=sprec_nei flag_eqs=MHD ndim=2 ix=$N jx=$N kx=1 mpi_z=1
- flag_sch=0 flag_hll=2 s_order=2 flag_time=0 safety=0.4 flag_divb=1 flag_resi=1 eta_0=$ETA
+ $SCHEME_SET s_order=2 flag_time=0 safety=0.4 flag_divb=1 flag_resi=1 eta_0=$ETA
  sp_width=$WIDTH sp_noise=$NOISE sp_nmodes=$NMODES
  flag_heat=0 flag_grav=0 flag_visc=0 flag_IR=0 flag_restart=-1
  flag_nei=1 nei_elements=he nlevels=5 beta=$BETA T_norm=$TNORM n_norm=1.0e17 L_norm=1.0e5
