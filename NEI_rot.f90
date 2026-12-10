@@ -156,6 +156,9 @@ module NEI_rot
   double precision,save :: rt_lnT0, rt_dlnT
   double precision,save :: h_Eb(5), h_g(5)
   double precision,allocatable,save :: h_lin(:,:), h_pabs(:), h_c(:), h_lnS(:,:), h_lnSE(:,:)
+  !! ln of the total recombination coefficient h_c(n) E1s(E_n/kT) + S(n,T) [s^-1] (times the Saha
+  !! factor gives the rate), tabulated on the same grid (the exponential integral was ~20% of the run time)
+  double precision,allocatable,save :: h_lnR(:,:)
   !! power emitted per proton by radiative recombination to level n [W] (each cell)
   double precision,allocatable,save :: h_erec(:,:,:,:)
   !! elements: photoionisation rate el_gam(s,e) [s^-1] and absorbed power el_pabs(s,e) [W]
@@ -575,6 +578,7 @@ contains
     fosc(3,4)=8.4209639d-1 ; fosc(3,5)=1.5058408d-1 ; fosc(4,5)=1.0377363d0
     gaunt=[0.7973d0,0.8858d0,0.9213d0,0.9408d0,0.9531d0]
     allocate(h_lin(nh,nh),h_pabs(n_levels),h_c(n_levels),h_lnS(n_levels,rt_n),h_lnSE(n_levels,rt_n))
+    allocate(h_lnR(n_levels,rt_n))
     allocate(h_erec(ix,jx,kx,n_levels)) ; h_erec=0.d0
     h_lin=0.d0
     do a=1,n_levels
@@ -616,6 +620,7 @@ contains
           SE=4.d0*pi_c/hplanck*eint(ngT,Eg(1:ngT),f2(1:ngT)*wk(1:ngT))
           h_lnS(n,m)=log(max(S,1.d-300))
           h_lnSE(n,m)=log(max(SE,1.d-300))
+          h_lnR(n,m)=log(max(h_c(n)*expint1_scaled(h_Eb(n)/kT)+S,1.d-300))
        enddo
        deallocate(Eg,Jg,sg,wk,f1,f2)
     enddo
@@ -846,7 +851,7 @@ contains
   subroutine nei_h_radrates(Tphys,ne,act)
     double precision,intent(in)::Tphys(ix,jx,kx),ne(ix,jx,kx)
     logical,intent(in),optional::act(ix,jx,kx)
-    double precision::u,w,kT,fT,sahainv,xe,S,SE
+    double precision::u,w,kT,fT,sahainv,SE
     integer::i,j,k,m,n
     do k=1,kx; do j=1,jx; do i=1,ix
        if(present(act)) then
@@ -861,9 +866,7 @@ contains
        fT=ne(i,j,k)*0.5d0*(hplanck*hplanck/(2.d0*pi_c*m_elec*kT))**1.5d0
        do n=1,n_levels
           sahainv=fT*h_g(n)
-          xe=h_Eb(n)/kT
-          S=exp((1.d0-w)*h_lnS(n,m)+w*h_lnS(n,m+1))
-          radrat(i,j,k,nh,n)=sahainv*(h_c(n)*expint1_scaled(xe)+S)
+          radrat(i,j,k,nh,n)=sahainv*exp((1.d0-w)*h_lnR(n,m)+w*h_lnR(n,m+1))
           SE=exp((1.d0-w)*h_lnSE(n,m)+w*h_lnSE(n,m+1))
           !! spontaneous: 4 pi int sigma (2 h nu^3/c^2) exp(-(h nu - E_n)/k T) dnu = h_c k T
           h_erec(i,j,k,n)=sahainv*(h_c(n)*kT+SE)

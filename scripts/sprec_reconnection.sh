@@ -66,7 +66,7 @@ fi
 cd "$SRC"
 git fetch -q origin
 git checkout -q "$COMMIT"
-make -r > build.log 2>&1 || { echo "build failed: $SRC/build.log"; exit 1; }
+make -r OPT=1 > build.log 2>&1 || { echo "build failed: $SRC/build.log"; exit 1; }   # production flags (Makefile: OPT=1)
 [ -x a.out ] || { echo "no executable"; exit 1; }
 echo "built PIP $(git log --oneline -1)"
 
