@@ -38,10 +38,15 @@ pro make_ionloss, element, outfile=outfile, density=density, lgt=lgt
      k=where(wgfa.aval ne 0.,ntrans)
      if ntrans eq 0 then continue
      lvl2=wgfa[k].lvl2 & a1=wgfa[k].aval & wvl1=abs(wgfa[k].wvl)
-     pop_solver,input,t,density,pop
-     pop=reform(pop,nt,n_elements(pop)/nt)
-     ;; erg s^-1 per ion: h c sum_j pop_up A / lambda[A], then per electron
-     pw=6.626d-27*2.998d10*1.d8*(pop[*,lvl2-1]#(a1/wvl1))/density
+     ;; one temperature at a time: pop_solver for all temperatures at once needs >15 GB for the
+     ;; large models (Mg, Si, Fe)
+     pw=dblarr(nt)
+     for it=0,nt-1 do begin
+        pop_solver,input,t[it],density,pop
+        pop=reform(pop)
+        ;; erg s^-1 per ion: h c sum_j pop_up A / lambda[A], then per electron
+        pw[it]=6.626d-27*2.998d10*1.d8*total(pop[lvl2-1]*a1/wvl1)/density
+     endfor
      s=ion-1+dielectronic                                 ; 0-based stage that carries these lines
      P[*,s]=P[*,s]+pw*1.d-13                              ; erg cm^3 s^-1 -> W m^3
      nfile=nfile+1
