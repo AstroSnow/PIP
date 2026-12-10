@@ -23,6 +23,8 @@
 #                         NP_<case>, MPIX_<case>, MPIY_<case> (e.g. NP_eqchi=128 MPIX_eqchi=16 MPIY_eqchi=8);
 #                         N must be divisible by MPIX and MPIY (uneven blocks change the grid spacing)
 #   ETA=1.0e-4            uniform resistivity (code units, L0 V0)
+#   BETA=0.1              plasma beta of the equilibrium gas; T_norm = 9.7254e4*0.1/BETA keeps T_init = 1e4 K
+#                         (lower beta: stronger field, v_A = 36.6 km/s*sqrt(0.1/BETA), t0 = 2.73 s*sqrt(BETA/0.1))
 #   WIDTH=0.1             current-sheet half-width [L0]
 #   NOISE=0 NMODES=64     seed: 0 single mode, 1 broadband noise (NMODES modes, random phases)
 #   EPS=1.0e-3            seed amplitude (vector potential)
@@ -47,7 +49,7 @@ COMMIT=${COMMIT:-b75c361}
 SRC=${SRC:-$PWD/PIP_sprec_src}
 RUNS=${RUNS:-$PWD/sprec_runs}
 NP=${NP:-64}; MPIX=${MPIX:-8}; MPIY=${MPIY:-8}
-ETA=${ETA:-1.0e-4}; WIDTH=${WIDTH:-0.1}; NOISE=${NOISE:-0}; NMODES=${NMODES:-64}; EPS=${EPS:-1.0e-3}; TAG=${TAG:-}
+BETA=${BETA:-0.1}; TNORM=$(python3 -c "print('%.6e' % (9.7254e4*0.1/float('$BETA')))"); ETA=${ETA:-1.0e-4}; WIDTH=${WIDTH:-0.1}; NOISE=${NOISE:-0}; NMODES=${NMODES:-64}; EPS=${EPS:-1.0e-3}; TAG=${TAG:-}
 N=${N:-1024}; TEND=${TEND:-60}; DTOUT=${DTOUT:-1}
 CASES=${CASES:-"ideal eqchi eqnei nei"}
 MODE=${MODE:-parallel}
@@ -88,7 +90,7 @@ COMMON="flag_ini=sprec_nei flag_eqs=MHD ndim=2 ix=$N jx=$N kx=1 mpi_z=1
  flag_sch=0 flag_hll=2 s_order=2 flag_time=0 safety=0.4 flag_divb=1 flag_resi=1 eta_0=$ETA
  sp_width=$WIDTH sp_noise=$NOISE sp_nmodes=$NMODES
  flag_heat=0 flag_grav=0 flag_visc=0 flag_IR=0 flag_restart=-1
- flag_nei=1 nei_elements=he nlevels=5 beta=0.1 T_norm=9.7254e4 n_norm=1.0e17 L_norm=1.0e5
+ flag_nei=1 nei_elements=he nlevels=5 beta=$BETA T_norm=$TNORM n_norm=1.0e17 L_norm=1.0e5
  flag_rad=2 rad_dil=0.0 nei_heat_eq=1 debug_parameter=$EPS tend=$TEND dtout=$DTOUT"
 declare -A CASE
 CASE[ideal]="flag_nei_fb=0 cool_file=atomic/radloss_h_he_ext.dat"
