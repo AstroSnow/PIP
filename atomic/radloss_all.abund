@@ -1,0 +1,33 @@
+  1  12.000  h
+  2  10.929  he
+  3   1.050  li
+  4   1.380  be
+  5   2.700  b
+  6   8.390  c
+  7   7.780  n
+  8   8.660  o
+  9   4.560  f
+ 10   7.840  ne
+ 11   6.170  na
+ 12   7.530  mg
+ 13   6.370  al
+ 14   7.510  si
+ 15   5.360  p
+ 16   7.140  s
+ 17   5.500  cl
+ 18   6.180  ar
+ 19   5.080  k
+ 20   6.310  ca
+ 21   3.170  sc
+ 22   4.900  ti
+ 23   4.000  v
+ 24   5.640  cr
+ 25   5.390  mn
+ 26   7.450  fe
+ 27   4.920  co
+ 28   6.230  ni
+ 29   4.210  cu
+ 30   4.600  zn
+ -1
+%file: radloss_all.abund (elements h,he,li,be,b,c,n,o,f,ne,na,mg,al,si,p,s,cl,ar,k,ca,sc,ti,v,cr,mn,fe,co,ni,cu,zn; n_He/n_H = 0.085000000, others from sun_photospheric_2007_grevesse.abund; for PIP make_radloss.pro)
+ -1

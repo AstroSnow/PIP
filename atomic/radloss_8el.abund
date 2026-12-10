@@ -1,0 +1,11 @@
+  1  12.000  h
+  2  10.929  he
+  6   8.390  c
+  8   8.660  o
+ 10   7.840  ne
+ 12   7.530  mg
+ 14   7.510  si
+ 26   7.450  fe
+ -1
+%file: radloss_8el.abund (elements h,he,c,o,ne,mg,si,fe; n_He/n_H = 0.085000000, others from sun_photospheric_2007_grevesse.abund; for PIP make_radloss.pro)
+ -1
