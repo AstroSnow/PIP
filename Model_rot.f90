@@ -22,7 +22,7 @@ module model_rot
        vd_cri,j_cri,flag_damp,damp_time,flag_rad, T0, n0, L0,flag_IR_type, &
        flag_visc, nu_0, esav, emsavtime, rad_temp, rad_dil, rad_field, rad_spec_file, nei_heat_eq, hc_tol, &
        hc_sat, hc_order, hc_gen, cool_file, nei_eqmode, sp_width, sp_noise, sp_nmodes, nei_heat_val, &
-       pulse_T, pulse_w, pulse_tau, pulse_x0, &
+       pulse_T, pulse_w, pulse_tau, pulse_x0, nei_lines, &
        artvis_type, artvis_h, artvis_osc, &
        atm_file, atm_zmin, atm_zmax, atm_grav, atm_vamp, atm_period, atm_ncyc, &
 	ac_sav, xi_sav, ion_sav, rec_sav, col_sav, gr_sav, vs_sav, heat_sav, et_sav, ps_sav,&
@@ -238,6 +238,8 @@ subroutine get_parameters
         read(tmp(1:ind_e-1),*)sp_nmodes
      else if(key.eq.'nei_heat_val') then
         read(tmp(1:ind_e-1),*)nei_heat_val
+     else if(key.eq.'nei_lines') then
+        read(tmp(1:ind_e-1),*)nei_lines
      else if(key.eq.'pulse_T') then
         read(tmp(1:ind_e-1),*)pulse_T
      else if(key.eq.'pulse_w') then

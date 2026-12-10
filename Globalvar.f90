@@ -84,6 +84,7 @@ use HDF5
   !NEI heating pulse (flag_ini=nei_pulse or any NEI run): H = H0 exp(-((x-pulse_x0)/pulse_w)^2) for
   !0 <= t < pulse_tau, H0 such that the pulse alone takes the gas at x0 to equilibrium at pulse_T [K] (0: off)
   double precision,save :: pulse_T=0.d0, pulse_w=1.d0, pulse_tau=1.d0, pulse_x0=0.d0
+  integer,save :: nei_lines=0 !NEI: 1 = element line emission (atomic/<el>_lines.dat, CHIANTI) in the radiative losses
   double precision,save :: nei_heat_val=0.d0 !NEI: >0 uniform fixed heating [W m^-3] instead of the initial losses (restarts)
   integer,save :: nei_heat_eq=0 !NEI: 1 = fixed heating -Q(initial state) (flag_rad=2, flag_nei_fb=1)
   integer,save :: rad_field=1 !NEI radiation field: 1 W*B_nu(rad_temp), 2 tabulated (rad_spec_file, times rad_dil)

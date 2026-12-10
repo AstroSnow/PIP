@@ -80,6 +80,7 @@ none:nei_elements; NEI elements besides hydrogen (none, or a comma list of he,c,
 64:sp_nmodes; sprec_nei: number of noise modes (wavelengths 20/m L0, m = 1..sp_nmodes)
 0:nei_eqmode; NEI with feedback: 1 = equilibrium ionisation (populations reset to equilibrium every step at fixed thermal + ionisation energy; losses from cool_file)
 none:cool_file; NEI passive (flag_nei_fb=0) or equilibrium (nei_eqmode=1) runs: optically thin loss table n_e n_H Lambda(T) (e.g. atomic/radloss_h_he.dat), with nei_heat_eq=1 a fixed heating = initial loss
+0:nei_lines; NEI elements with flag_rad=2: 1 = add the elements' line emission (bound-bound, per ion from atomic/<el>_lines.dat, atomic/make_ionloss.sh, CHIANTI); 0 = only recombination radiation for the elements (H lines are always computed)
 0.0:pulse_T; NEI heating pulse: target temperature [K] (0: off); H = H0 exp(-((x-pulse_x0)/pulse_w)^2) for 0 <= t < pulse_tau, H0 = energy to take the gas at pulse_x0 to equilibrium at pulse_T (at fixed density) / pulse_tau; NEI (flag_rad=2, feedback) or equilibrium mode (nei_eqmode=1)
 1.0:pulse_w; NEI heating pulse: Gaussian half-width [L0]
 1.0:pulse_tau; NEI heating pulse: duration [t0]

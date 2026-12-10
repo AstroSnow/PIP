@@ -38,11 +38,12 @@ pro make_radloss, outfile=outfile, density=density, abund_he=abund_he, elements=
   endelse
   ellist=strjoin(sym[zz-1],',')
   ;; abundance file with the chosen elements only
-  abfile=file_dirname(routine_filepath('make_radloss'))+'/radloss_tmp.abund'
+  ;; (named after the output, so that several tables can be made at the same time)
+  abfile=file_dirname(routine_filepath('make_radloss'))+'/'+file_basename(outfile,'.dat')+'.abund'
   openw,lu,abfile,/get_lun
   for i=0,n_elements(zz)-1 do printf,lu,format='(i3,f8.3,"  ",a)',zz[i],12.d0+alog10(ab[zz[i]-1]),sym[zz[i]-1]
   printf,lu,' -1'
-  printf,lu,'%file: radloss_tmp.abund (elements '+ellist+'; n_He/n_H = '+strtrim(abund_he,2)+ $
+  printf,lu,'%file: '+file_basename(abfile)+' (elements '+ellist+'; n_He/n_H = '+strtrim(abund_he,2)+ $
          ', others from '+file_basename(base_abund)+'; for PIP make_radloss.pro)'
   printf,lu,' -1'
   free_lun,lu

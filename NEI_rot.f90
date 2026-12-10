@@ -77,7 +77,7 @@ module NEI_rot
   use globalvar,only:ix,jx,kx,nvar_m,gm,T0,n0,L0,n_levels,n_tracer,i_tr0,&
        flag_nei,flag_nei_fb,nei_order,nei_tab,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
        pr_lim,he_abund,rad_dil,rad_field,rad_spec_file,nei_heat_eq,cool_file,nei_eqmode,nei_heat_val,x,y,z,&
-       pulse_T,pulse_w,pulse_tau,pulse_x0,time
+       pulse_T,pulse_w,pulse_tau,pulse_x0,time,nei_lines
   use NEI_elements,only:n_el,el_sym,el_Z,el_mass,el_nst,el_off,el_A,nei_abund_setting
   use PIP_rot,only:get_col_ion_coeff,expintread,expint1_scaled
   use Boundary_rot,only:PIPbnd
@@ -166,6 +166,11 @@ module NEI_rot
   double precision,allocatable,save :: el_gam(:,:), el_pabs(:,:)
   !! temperature [K] of the current rates (for the recombination energy losses)
   double precision,allocatable,save :: nei_Tc(:,:,:)
+  !! element line emission (nei_lines=1): ln of the bound-bound power per ion and per electron
+  !! P_s(T) [W m^3] of each stage (atomic/<el>_lines.dat, CHIANTI), on a uniform log10 T grid
+  double precision,allocatable,save :: el_lnP(:,:,:)
+  double precision,save :: lp_lT0=0.d0, lp_dlT=1.d0
+  integer,save :: lp_n=0
   !! fixed heating (nei_heat_eq=1, with rad_fb): -Q of the initial state (code units),
   !! set at the first reaction step, so that the initial state is in energy balance
   double precision,allocatable,save :: nei_Hfix(:,:,:)
@@ -249,6 +254,7 @@ contains
                nei_eps_code(el_off(e):el_off(e)+el_nst(e)-1)*el_A(e)/mfac
        enddo
     endif
+    if(nei_lines.ge.1 .and. n_el.gt.0) call nei_lines_init
     if(.not.allocated(colrat)) allocate(colrat(ix,jx,kx,nh,nh))
     if(.not.allocated(Nexcite)) allocate(Nexcite(ix,jx,kx,nh))
     if(flag_rad.ge.2 .and. .not.allocated(radrat)) allocate(radrat(ix,jx,kx,nh,nh))
@@ -896,9 +902,92 @@ contains
        enddo
        qs=qs+el_A(e)*qe
     enddo
+    !! element line emission: - n_e sum_e A_e sum_s y_s P_s(T) per H atom
+    if(allocated(el_lnP)) qs=qs-cell_lines(nei_Tc(i,j,k),Zc,rho)
     !! per H atom [W] -> code units: n_H = rho n0, energy unit n0 mfac gm k T0, time t0
     cell_Q=rho*qs*nei_t0/(mfac*gm*kboltz*T0)
   end function cell_Q
+
+  !! Element line power per H atom [W] of one cell: n_e sum_e A_e sum_s y_s P_s(T)
+  !! (stages with y_s < 1e-12 skipped; ln P interpolated linearly in log10 T, clamped to the table),
+  !! plus the free-free emission of all ions, n_e sum_i z_i^2 n_i 1.426e-40 g_ff sqrt(T) [W m^-3]
+  !! with a mean Gaunt factor g_ff = 1.2 (dominant for fully ionised gas above ~1e6 K)
+  double precision function cell_lines(T,Zc,rho)
+    double precision,intent(in)::T,Zc(nz),rho
+    double precision,parameter::cff=1.426d-40*1.2d0
+    double precision::u,w,qel,sl,y,z2
+    integer::m,e,o,s,j
+    u=(log10(max(T,1.d0))-lp_lT0)/lp_dlT
+    m=min(max(int(u)+1,1),lp_n-1)
+    w=min(max(u-dble(m-1),0.d0),1.d0)
+    !! electrons per H atom, and sum of z^2 over the ions per H atom
+    qel=Zc(nh) ; z2=Zc(nh)
+    do e=1,n_el
+       o=el_off(e)
+       do j=2,el_nst(e)
+          qel=qel+el_A(e)*dble(j-1)*Zc(o+j-1)
+          z2=z2+el_A(e)*dble(j-1)**2*Zc(o+j-1)
+       enddo
+    enddo
+    cell_lines=0.d0
+    do e=1,n_el
+       o=el_off(e)
+       sl=0.d0
+       do s=1,el_nst(e)-1
+          y=Zc(o+s-1)
+          if(y.lt.1.d-12) cycle
+          sl=sl+y*exp((1.d0-w)*el_lnP(m,s,e)+w*el_lnP(m+1,s,e))
+       enddo
+       cell_lines=cell_lines+el_A(e)*sl
+    enddo
+    cell_lines=(cell_lines+cff*sqrt(T)*z2)*qel*rho*n0
+  end function cell_lines
+
+  !! Read atomic/<el>_lines.dat (atomic/make_ionloss.sh) for every element
+  subroutine nei_lines_init
+    character(len=2048)::line
+    double precision,allocatable::v(:),tab(:,:)
+    integer::u,ios,e,n,ns,i
+    do e=1,n_el
+       ns=el_nst(e)
+       open(newunit=u,file='atomic/'//trim(el_sym(e))//'_lines.dat',status='old',action='read',iostat=ios)
+       if(ios.ne.0) then
+          print*,'NEI: nei_lines=1 needs atomic/'//trim(el_sym(e))//'_lines.dat (atomic/make_ionloss.sh '//trim(el_sym(e))//')'
+          stop
+       endif
+       allocate(v(ns+1))
+       n=0
+       do
+          read(u,'(a)',iostat=ios) line
+          if(ios.ne.0) exit
+          if(line(1:1).eq.'#' .or. len_trim(line).eq.0) cycle
+          n=n+1
+       enddo
+       allocate(tab(n,ns+1))
+       rewind(u)
+       i=0
+       do
+          read(u,'(a)',iostat=ios) line
+          if(ios.ne.0) exit
+          if(line(1:1).eq.'#' .or. len_trim(line).eq.0) cycle
+          i=i+1
+          read(line,*) v
+          tab(i,:)=v
+       enddo
+       close(u)
+       if(.not.allocated(el_lnP)) then
+          lp_n=n ; lp_lT0=tab(1,1) ; lp_dlT=(tab(n,1)-tab(1,1))/dble(n-1)
+          allocate(el_lnP(lp_n,smax+1,n_el)) ; el_lnP=log(1.d-300)
+       else if(n.ne.lp_n .or. abs(tab(1,1)-lp_lT0).gt.1.d-6) then
+          print*,'NEI: the line tables must share one temperature grid (',trim(el_sym(e)),')'
+          stop
+       endif
+       el_lnP(1:n,1:ns,e)=log(max(tab(:,2:ns+1),1.d-300))
+       deallocate(v,tab)
+       if(flag_mpi.eq.0 .or. my_rank.eq.0) print'(a,a,a,i3,a,f6.2,a,f6.2)',' NEI element ',el_sym(e),&
+            ': line emission (CHIANTI), stages',ns,', log T ',lp_lT0,' -',lp_lT0+lp_dlT*dble(lp_n-1)
+    enddo
+  end subroutine nei_lines_init
 
   !! Q in all (active) cells for the state Z with the current rates
   subroutine q_apply(Z,rho,Q,act)
