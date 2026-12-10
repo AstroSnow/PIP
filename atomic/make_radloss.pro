@@ -1,26 +1,49 @@
 ;+
-; make_radloss, elements, outfile=outfile, density=density, abund_he=abund_he
+; make_radloss, outfile=outfile, density=density, abund_he=abund_he, elements=elements, base_abund=base_abund
 ;
 ; Optically thin radiative loss curve Lambda(T) [losses = n_e n_H Lambda] from the
 ; official CHIANTI IDL routines (rad_loss: ff_rad_loss + fb_rad_loss + bb_rad_loss),
-; for a plasma of the given elements only (here 'h,he'), in CHIANTI ionisation
-; equilibrium (!ioneq_file, default chianti.ioneq), at constant electron density.
-; Also tabulates n_e/n_H from the same ionisation equilibrium.
+; for a plasma of the given elements only, in CHIANTI ionisation equilibrium
+; (!ioneq_file, default chianti.ioneq), at constant electron density.
+;   elements   : string array of element symbols, e.g. ['h','he','c','o'] (default ['h','he']),
+;                or 'all' for every element of the base abundance file (Z = 1-30)
+;   abund_he   : n_He/n_H (default 0.085, as the PIP NEI model)
+;   base_abund : abundance file for the other elements (default sun_photospheric_2007_grevesse,
+;                as atomic/make_rates.pro)
+; Also tabulates n_e/n_H from the same ionisation equilibrium (all the included elements).
 ; Output (outfile): comment lines '#', then rows
 ;   log10 T[K]  Lambda  Lambda_ff  Lambda_fb  Lambda_bb [W m^3]  n_e/n_H
-; Run with atomic/make_radloss.sh (sets XUVTOP and IDL_PATH for the standalone CHIANTI 11).
+; Run with atomic/make_radloss.sh (sets XUVTOP, IDL_PATH, !ioneq_file and !abund_file).
 ;-
-pro make_radloss, outfile=outfile, density=density, abund_he=abund_he
+pro make_radloss, outfile=outfile, density=density, abund_he=abund_he, elements=elements, base_abund=base_abund
   if n_elements(outfile) eq 0 then outfile='radloss_h_he.dat'
   if n_elements(density) eq 0 then density=1.d11          ; n_e [cm^-3]
   if n_elements(abund_he) eq 0 then abund_he=0.085d0      ; n_He/n_H
-  ;; abundance file with H and He only
-  abfile=file_dirname(routine_filepath('make_radloss'))+'/h_he.abund'
+  if n_elements(elements) eq 0 then elements=['h','he']
+  if n_elements(base_abund) eq 0 then begin
+     base_abund=concat_dir(concat_dir(!xuvtop,'abundance'),'sun_photospheric_2007_grevesse.abund')
+     if not file_test(base_abund) then base_abund=concat_dir(concat_dir(concat_dir(!xuvtop,'abundance'),'archive'), $
+                                                             'sun_photospheric_2007_grevesse.abund')
+  endif
+  read_abund,base_abund,ab,abref                           ; ab[Z-1] = n_el/n_H
+  ab[1]=abund_he
+  sym=['h','he','li','be','b','c','n','o','f','ne','na','mg','al','si','p','s','cl','ar','k','ca', $
+       'sc','ti','v','cr','mn','fe','co','ni','cu','zn']
+  if n_elements(elements) eq 1 and strlowcase(elements[0]) eq 'all' then begin
+     zz=where(ab[0:29] gt 0.d0)+1
+  endif else begin
+     zz=intarr(n_elements(elements))
+     for i=0,n_elements(elements)-1 do zz[i]=where(sym eq strlowcase(strtrim(elements[i],2)))+1
+     if min(zz) lt 1 then message,'unknown element in '+strjoin(elements,',')
+  endelse
+  ellist=strjoin(sym[zz-1],',')
+  ;; abundance file with the chosen elements only
+  abfile=file_dirname(routine_filepath('make_radloss'))+'/radloss_tmp.abund'
   openw,lu,abfile,/get_lun
-  printf,lu,format='(i3,f8.3,"  H")',1,12.0
-  printf,lu,format='(i3,f8.3,"  He")',2,12.0+alog10(abund_he)
+  for i=0,n_elements(zz)-1 do printf,lu,format='(i3,f8.3,"  ",a)',zz[i],12.d0+alog10(ab[zz[i]-1]),sym[zz[i]-1]
   printf,lu,' -1'
-  printf,lu,'%file: h_he.abund (H and He only, n_He/n_H = '+strtrim(abund_he,2)+'; for PIP make_radloss.pro)'
+  printf,lu,'%file: radloss_tmp.abund (elements '+ellist+'; n_He/n_H = '+strtrim(abund_he,2)+ $
+         ', others from '+file_basename(base_abund)+'; for PIP make_radloss.pro)'
   printf,lu,' -1'
   free_lun,lu
   ioneq_file=!ioneq_file
@@ -28,16 +51,18 @@ pro make_radloss, outfile=outfile, density=density, abund_he=abund_he
   fb_rad_loss,t2,fb,abund_file=abfile,ioneq_file=ioneq_file
   bb_rad_loss,t3,bb,density=density,abund_file=abfile,ioneq_file=ioneq_file
   tot=ff+fb+bb
-  ;; electrons per H atom in the same ionisation equilibrium
+  ;; electrons per H atom in the same ionisation equilibrium (all the included elements)
   read_ioneq,ioneq_file,lgt_ioneq,ioneq,ioneq_ref
-  nh=interpol(ioneq[*,0,1],lgt_ioneq,alog10(t))
-  he2=interpol(ioneq[*,1,1],lgt_ioneq,alog10(t))
-  he3=interpol(ioneq[*,1,2],lgt_ioneq,alog10(t))
-  ne_nh=nh+abund_he*(he2+2.d0*he3)
+  ne_nh=dblarr(n_elements(t))
+  for i=0,n_elements(zz)-1 do begin
+     z=zz[i]
+     for j=1,z do ne_nh=ne_nh+ab[z-1]*j*interpol(reform(ioneq[*,z-1,j]),lgt_ioneq,alog10(t))
+  endfor
   ver=''
   openr,lv,!xuvtop+'/VERSION',/get_lun & readf,lv,ver & free_lun,lv
   openw,lu,outfile,/get_lun
-  printf,lu,'# Optically thin radiative loss of an H + He plasma (n_He/n_H = '+strtrim(abund_he,2)+'), losses = n_e n_H Lambda'
+  printf,lu,'# Optically thin radiative loss of a plasma of '+ellist+' (n_He/n_H = '+strtrim(abund_he,2)+ $
+         ', others '+file_basename(base_abund)+'), losses = n_e n_H Lambda'
   printf,lu,'# CHIANTI database '+ver+', IDL routines ff_rad_loss, fb_rad_loss, bb_rad_loss (as rad_loss), ioneq chianti.ioneq,'
   printf,lu,'# constant electron density '+strtrim(density,2)+' cm^-3; generated by atomic/make_radloss.pro'
   printf,lu,'# log10T  Lambda  Lambda_ff  Lambda_fb  Lambda_bb [W m^3]  n_e/n_H'
