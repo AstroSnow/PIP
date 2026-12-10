@@ -38,7 +38,7 @@
 #   MODE=parallel         parallel (all at once, 4*NP ranks) or serial (one after another)
 #   RUNS=$PWD/sprec_runs  where the run folders go
 #   SRC=$PWD/PIP_sprec_src  where the code is cloned and built
-#   COMMIT=b75c361        code version (branch nei; fdb70c1 = first set, before the low-beta fixes)
+#   COMMIT=f84be68        code version (branch nei; fdb70c1 = first set, b75c361 = set 2)
 #   MPIRUN=mpirun         MPI launcher
 # Existing run folders are never overwritten: a case whose folder exists is skipped.
 # Analysis (plots and comparison, any time during or after the runs):
@@ -48,7 +48,7 @@
 #=====================================================================================
 set -e
 REPO=${REPO:-https://github.com/AstroSnow/PIP.git}
-COMMIT=${COMMIT:-b75c361}
+COMMIT=${COMMIT:-f84be68}
 SRC=${SRC:-$PWD/PIP_sprec_src}
 RUNS=${RUNS:-$PWD/sprec_runs}
 NP=${NP:-64}; MPIX=${MPIX:-8}; MPIY=${MPIY:-8}
