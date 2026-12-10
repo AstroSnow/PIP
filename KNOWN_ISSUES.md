@@ -90,6 +90,18 @@ Fixed issues are in the git history; this file lists what is still open.
   cells below 2000 K); total energy is then not conserved exactly (the cleaned
   field's energy is removed). Default 1 since b75c361; `divb_esrc=0` restores the
   previous behaviour (results of earlier runs).
+- HLLD branch at low beta (sprec_nei, beta = 0.02, 512^2, eta = 3e-4, under-resolved
+  current layers): grid-scale stripes in T across the inflow regions and, from t ~ 22, cells
+  driven to the pressure floor (36 by t = 24; the ideal-gas run from t ~ 28). Not the time
+  step (half the CFL number only delays it), worse without divb_esrc. Suspected: the
+  HLL-branch resistive term (eta J from 2-cell central differences averaged to faces: a wide
+  stencil that does not damp odd-even modes, and an energy flux not consistent with the
+  B update cell by cell). The SLW scheme (flag_sch=1, artvis_type=1, artvis_h=1.5) runs the
+  same case cleanly to t = 24 and is ~1.5x faster.
+- flag_sch=0 with s_order=1 fails (Orszag-Tang dt -> 1e-12; sprec_nei restarts blow up within
+  one t0); restarts with flag_resi=0 from a resistive run also blew up. Not investigated.
+- A run cannot be restarted with the other scheme (SLW uses 3 ghost cells, HLLD 2: the
+  stored arrays do not match).
 - The HLLD flux (flag_hll=2) with GLM now uses the GLM midpoint normal field
   bn_m = (B_nL+B_nR)/2 - (psi_R-psi_L)/(2 c_h) on both sides of the interface (as
   OpenMHD); before, it used different left/right B_n, inconsistent with the HLLD
