@@ -26,6 +26,12 @@ Fixed issues are in the git history; this file lists what is still open.
   the Lyman lines and continuum (optically thick in the chromosphere) and
   Lyman-alpha cooling are overestimated there. `flag_rad=3` (T_rad = T for
   Lyman) is not supported with NEI.
+- Element line emission (bound-bound) and free-free emission are only included with
+  `nei_lines=1` (default 0; tables atomic/<el>_lines.dat from atomic/make_ionloss.sh).
+  Without it the elements radiate only by recombination: the NEI 8-element equilibrium
+  curve was 2-5% of CHIANTI's at 1e5-1e6 K (with it: 1-3% agreement). With He, C, O, Ne, Mg,
+  Si, Fe the line term makes the run ~5x slower than the ideal-gas run (512^2 low-beta test;
+  the per-cell line sum is evaluated at every implicit iteration: could be cached per step).
 - The radiative energy loss of the elements' recombination is chi + k T_e per
   recombination (approximate; the kinetic energy carried by radiative
   recombination is ~0.5-1 k T_e, and dielectronic recombination differs).
