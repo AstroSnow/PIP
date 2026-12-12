@@ -13,6 +13,10 @@ Writes (in --out):
   total_losses.png   total radiative losses int(-Q) dA [W per m in z] vs time for all runs,
                      net cooling (losses - fixed heating) and the cumulative net radiated energy
   evolution.png      magnetic, kinetic, thermal energy, max T, max |v| vs time
+  reconnection_rate.png  reconnected flux Psi(t) of each sheet and the reconnection rate dPsi/dt in units of
+                     B0 v_A0 (code units): A_z from B (B_x = dA/dy, B_y = -dA/dx), the sheet spine A_c(x) =
+                     extremum of A across each sheet (where B_x changes sign), Psi = max_x A_c - min_x A_c
+                     (flux between the dominant X- and O-point; with plasmoids, the largest island)
   energy_budget.png  energy budget: changes of the thermal, kinetic, magnetic and ionisation/excitation
                      energy, and of thermal+kinetic+magnetic (E_tkm); loss rates: radiation, radiation
                      minus heating, the rate of energy locked into ionisation (feedback runs), the net
@@ -109,11 +113,24 @@ def e_ion(d, n0):
         AHe = U_he
         e = e + AHe * nH * (d['he2'] * CHI_HE[0] + d['he3'] * (CHI_HE[0] + CHI_HE[1])) / sHe
     return e * eV
-TS = {}
+def flux_psi(d):
+    """reconnected flux [B0 L0] of the upper (y ~ +5) and lower (y ~ -5) sheet"""
+    x, y = d['x'], d['y']; dx = x[1] - x[0]; dy = y[1] - y[0]
+    bx, by = d['bx'], d['by']                                    # [iy, ix]
+    # A(x, y) = -int_x B_y(x', y0) dx' + int_y B_x(x, y') dy'   (cell centres, trapezoid)
+    a0 = -np.concatenate([[0.0], np.cumsum(0.5 * (by[0, 1:] + by[0, :-1]) * dx)])
+    A = a0[None, :] + np.concatenate([np.zeros((1, x.size)), np.cumsum(0.5 * (bx[1:] + bx[:-1]) * dy, axis=0)])
+    up = (y > 2.5) & (y < 7.5); lo = (y > -7.5) & (y < -2.5)
+    Ac_up = A[up].min(axis=0)       # B_x: -1 -> +1 across the upper sheet: A minimum on the spine
+    Ac_lo = A[lo].max(axis=0)       # B_x: +1 -> -1 across the lower sheet: A maximum
+    return np.ptp(Ac_up), np.ptp(Ac_lo)
+
+TS = {}; PSI = {}
 for c in present:
-    u = U[c]; rows = []
+    u = U[c]; rows = []; prow = []
     for f in files(c):
         d = load(f, keys)
+        prow.append([d['time'], *flux_psi(d)])
         dA = (d['x'][1] - d['x'][0]) * (d['y'][1] - d['y'][0]) * u['L0'] ** 2      # m^2 per cell
         ro = d['ro_p']; b2 = d['bx'] ** 2 + d['by'] ** 2 + d['bz'] ** 2
         m2 = d['mx_p'] ** 2 + d['my_p'] ** 2 + d['mz_p'] ** 2
@@ -123,7 +140,7 @@ for c in present:
                      np.sum(emag) * u['e0'] * dA, np.sum(ekin) * u['e0'] * dA, np.sum(eth) * u['e0'] * dA,
                      d['T_nei'].max(), eion,
                      np.sqrt((m2 / ro ** 2).max()) * u['V0'] / 1e3, (d['nhii'] / ro).max(), dA * ro.size])
-    TS[c] = np.array(rows)
+    TS[c] = np.array(rows); PSI[c] = np.array(prow)
 
 #---- total losses
 fig, ax = plt.subplots(3, 1, figsize=(9, 11), sharex=True)
@@ -161,6 +178,26 @@ for c in present:
     s = TS[c]
     say('%-6s magnetic energy %.4e -> %.4e J/m; max T %.0f K (end), max over run %.0f K; max |v| %.1f km/s; max x_p %.4f'
         % (c, s[0, 2], s[-1, 2], s[-1, 5], s[:, 5].max(), s[:, 7].max(), s[:, 8].max()))
+
+#---- reconnection rate
+fig, ax = plt.subplots(2, 1, figsize=(9, 8), sharex=True)
+for c in present:
+    p = PSI[c]; tc = p[:, 0]; ts = tc * U[c]['t0']
+    for k, ls, lab in [(1, '-', 'upper sheet'), (2, '--', 'lower sheet')]:
+        ax[0].plot(ts, p[:, k], ls, color=COL[c], lw=1.8, label='%s, %s' % (LABEL[c], lab))
+        if len(tc) > 2:
+            ax[1].plot(ts, np.gradient(p[:, k], tc), ls, color=COL[c], lw=1.5)
+    if len(tc) > 2:
+        r = 0.5 * (np.gradient(p[:, 1], tc) + np.gradient(p[:, 2], tc))
+        late = tc > tc[-1] / 2
+        say('%-6s reconnection rate (mean of the two sheets) [B0 v_A0]: max %.4f at t=%.1f s, mean over t > %.0f s %.4f; '
+            'reconnected flux at the end: upper %.3f lower %.3f [B0 L0]' % (c, r.max(), ts[np.argmax(r)], ts[-1] / 2,
+            r[late].mean(), p[-1, 1], p[-1, 2]))
+ax[0].set_ylabel(r'reconnected flux $\Psi$ [B$_0$ L$_0$]'); ax[0].legend(fontsize=7, frameon=False, ncol=2)
+ax[0].set_title('flux between the dominant X- and O-point of each sheet')
+ax[1].set_ylabel(r'reconnection rate d$\Psi$/dt [B$_0$ v$_{A0}$]'); ax[1].set_xlabel('t [s]'); ax[1].axhline(0, color='k', lw=0.5)
+for x in ax: x.grid(color='#e6e6e6')
+fig.tight_layout(); fig.savefig(os.path.join(out, 'reconnection_rate.png'), dpi=120); plt.close(fig)
 
 #---- energy budget (columns of TS: 0 t, 1 losses, 2 mag, 3 kin, 4 th, 6 ionisation energy [J/m])
 def rate(t, E):   # -dE/dt, centred differences
