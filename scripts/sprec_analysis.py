@@ -113,24 +113,60 @@ def e_ion(d, n0):
         AHe = U_he
         e = e + AHe * nH * (d['he2'] * CHI_HE[0] + d['he3'] * (CHI_HE[0] + CHI_HE[1])) / sHe
     return e * eV
-def flux_psi(d):
-    """reconnected flux [B0 L0] of the upper (y ~ +5) and lower (y ~ -5) sheet"""
+def eta_of(c):
+    """uniform resistivity eta_0 of the run (code units) from its setting.txt (nan if not found)"""
+    f = os.path.join(rundir(c), 'setting.txt')
+    if os.path.exists(f):
+        for line in open(f):
+            m = re.match(r'^\s*([^:]+):eta_0;', line)
+            if m: return float(m.group(1))
+    return np.nan
+
+def xpoints(Ac, sign, min_depth=1e-4):
+    """indices of the X-points along a sheet spine A_c(x) (periodic): local maxima of sign*A_c that
+    rise at least min_depth above the lower of the two neighbouring minima"""
+    a = sign * Ac; n = a.size; idx = []
+    cand = np.where((a >= np.roll(a, 1)) & (a > np.roll(a, -1)))[0]
+    for i in cand:
+        # depth: walk to the neighbouring minima on both sides
+        l = i
+        while a[(l - 1) % n] <= a[l % n] and (i - l) < n: l -= 1
+        r = i
+        while a[(r + 1) % n] <= a[r % n] and (r - i) < n: r += 1
+        if a[i] - max(a[l % n], a[r % n]) > min_depth: idx.append(i)
+    return np.array(idx, int)
+
+def flux_psi(d, eta=np.nan):
+    """per output: [Psi_up, Psi_lo (X-O flux of each sheet), Phi_open (flux still spanning the box),
+    mean E_z at the X-points of the upper / lower sheet, number of X-points upper / lower] (code units)"""
     x, y = d['x'], d['y']; dx = x[1] - x[0]; dy = y[1] - y[0]
     bx, by = d['bx'], d['by']                                    # [iy, ix]
     # A(x, y) = -int_x B_y(x', y0) dx' + int_y B_x(x, y') dy'   (cell centres, trapezoid)
     a0 = -np.concatenate([[0.0], np.cumsum(0.5 * (by[0, 1:] + by[0, :-1]) * dx)])
     A = a0[None, :] + np.concatenate([np.zeros((1, x.size)), np.cumsum(0.5 * (bx[1:] + bx[:-1]) * dy, axis=0)])
     up = (y > 2.5) & (y < 7.5); lo = (y > -7.5) & (y < -2.5)
-    Ac_up = A[up].min(axis=0)       # B_x: -1 -> +1 across the upper sheet: A minimum on the spine
-    Ac_lo = A[lo].max(axis=0)       # B_x: +1 -> -1 across the lower sheet: A maximum
-    return np.ptp(Ac_up), np.ptp(Ac_lo)
+    iu = np.where(up)[0]; il = np.where(lo)[0]
+    ju = iu[np.argmin(A[up], axis=0)]; jl = il[np.argmax(A[lo], axis=0)]   # spine row index per column
+    Ac_up = A[ju, np.arange(x.size)]  # B_x: -1 -> +1 across the upper sheet: A minimum on the spine
+    Ac_lo = A[jl, np.arange(x.size)]  # B_x: +1 -> -1 across the lower sheet: A maximum
+    # open flux: A values present in every column between the sheets (gauge invariant)
+    phi_open = Ac_lo.min() - Ac_up.max()
+    # E_z = eta J_z - (v_x B_y - v_y B_x) at the X-points (local maxima of A along the upper spine,
+    # minima along the lower spine); J_z = dB_y/dx - dB_x/dy, central differences (periodic)
+    vx = d['mx_p'] / d['ro_p']; vy = d['my_p'] / d['ro_p']
+    jz = (np.roll(by, -1, 1) - np.roll(by, 1, 1)) / (2 * dx) - (np.roll(bx, -1, 0) - np.roll(bx, 1, 0)) / (2 * dy)
+    ez = eta * jz - (vx * by - vy * bx)
+    xu = xpoints(Ac_up, +1); xl = xpoints(Ac_lo, -1)
+    ezu = np.mean(np.abs(ez[ju[xu], xu])) if xu.size else np.nan
+    ezl = np.mean(np.abs(ez[jl[xl], xl])) if xl.size else np.nan
+    return [np.ptp(Ac_up), np.ptp(Ac_lo), phi_open, ezu, ezl, xu.size, xl.size]
 
 TS = {}; PSI = {}
 for c in present:
-    u = U[c]; rows = []; prow = []
+    u = U[c]; rows = []; prow = []; eta = eta_of(c)
     for f in files(c):
         d = load(f, keys)
-        prow.append([d['time'], *flux_psi(d)])
+        prow.append([d['time'], *flux_psi(d, eta)])
         dA = (d['x'][1] - d['x'][0]) * (d['y'][1] - d['y'][0]) * u['L0'] ** 2      # m^2 per cell
         ro = d['ro_p']; b2 = d['bx'] ** 2 + d['by'] ** 2 + d['bz'] ** 2
         m2 = d['mx_p'] ** 2 + d['my_p'] ** 2 + d['mz_p'] ** 2
@@ -179,24 +215,38 @@ for c in present:
     say('%-6s magnetic energy %.4e -> %.4e J/m; max T %.0f K (end), max over run %.0f K; max |v| %.1f km/s; max x_p %.4f'
         % (c, s[0, 2], s[-1, 2], s[-1, 5], s[:, 5].max(), s[:, 7].max(), s[:, 8].max()))
 
-#---- reconnection rate
-fig, ax = plt.subplots(2, 1, figsize=(9, 8), sharex=True)
+#---- reconnection rate: three measures (PSI columns: 0 t, 1-2 Psi up/lo, 3 open flux, 4-5 E_z up/lo, 6-7 n_X)
+fig, ax = plt.subplots(2, 2, figsize=(15, 9), sharex=True); ax = ax.ravel()
 for c in present:
     p = PSI[c]; tc = p[:, 0]; ts = tc * U[c]['t0']
     for k, ls, lab in [(1, '-', 'upper sheet'), (2, '--', 'lower sheet')]:
         ax[0].plot(ts, p[:, k], ls, color=COL[c], lw=1.8, label='%s, %s' % (LABEL[c], lab))
         if len(tc) > 2:
-            ax[1].plot(ts, np.gradient(p[:, k], tc), ls, color=COL[c], lw=1.5)
+            ax[1].plot(ts, np.gradient(p[:, k], tc), ls, color=COL[c], lw=1.5, label='%s, %s' % (c, lab))
+        ax[3].plot(ts, p[:, k + 3], ls, color=COL[c], lw=1.5, label='%s, %s: E$_z$ at the X-points' % (c, lab))
+    ax[0].plot(ts, (p[0, 3] - p[:, 3]) / 2, ':', color=COL[c], lw=2.2, label='%s: open flux lost / 2 (global)' % c)
     if len(tc) > 2:
+        g = -0.5 * np.gradient(p[:, 3], tc)
+        ax[1].plot(ts, g, ':', color=COL[c], lw=2.2, label='%s: global, -dPhi_open/dt / 2' % c)
+        ax[2].plot(ts, p[:, 6], '-', color=COL[c], lw=1.5, label='%s, upper' % c)
+        ax[2].plot(ts, p[:, 7], '--', color=COL[c], lw=1.5, label='%s, lower' % c)
         r = 0.5 * (np.gradient(p[:, 1], tc) + np.gradient(p[:, 2], tc))
+        ez = np.nanmean(p[:, 4:6], axis=1)
         late = tc > tc[-1] / 2
-        say('%-6s reconnection rate (mean of the two sheets) [B0 v_A0]: max %.4f at t=%.1f s, mean over t > %.0f s %.4f; '
-            'reconnected flux at the end: upper %.3f lower %.3f [B0 L0]' % (c, r.max(), ts[np.argmax(r)], ts[-1] / 2,
-            r[late].mean(), p[-1, 1], p[-1, 2]))
-ax[0].set_ylabel(r'reconnected flux $\Psi$ [B$_0$ L$_0$]'); ax[0].legend(fontsize=7, frameon=False, ncol=2)
-ax[0].set_title('flux between the dominant X- and O-point of each sheet')
-ax[1].set_ylabel(r'reconnection rate d$\Psi$/dt [B$_0$ v$_{A0}$]'); ax[1].set_xlabel('t [s]'); ax[1].axhline(0, color='k', lw=0.5)
+        say('%-6s reconnection rate [B0 v_A0], mean of the two sheets: X-O (dPsi/dt) max %.4f at t=%.1f s, mean over t > %.0f s %.4f; '
+            'global (-dPhi_open/dt/2) max %.4f, mean %.4f; E_z at the X-points mean %.4f (eta = %.2e); '
+            'X-points per sheet at the end %d / %d; reconnected flux at the end: upper %.3f lower %.3f [B0 L0]'
+            % (c, r.max(), ts[np.argmax(r)], ts[-1] / 2, r[late].mean(), g.max(), g[late].mean(),
+               np.nanmean(ez[late]), eta_of(c), p[-1, 6], p[-1, 7], p[-1, 1], p[-1, 2]))
+ax[0].set_ylabel(r'flux [B$_0$ L$_0$]'); ax[0].legend(fontsize=6, frameon=False, ncol=2)
+ax[0].set_title(r'reconnected flux: $\Psi$ = A(X) - A(O) of each sheet; dotted: open flux lost / 2')
+ax[1].set_ylabel(r'rate [B$_0$ v$_{A0}$]'); ax[1].set_title(r'd$\Psi$/dt of each sheet; dotted: global rate per sheet')
+ax[1].legend(fontsize=6, frameon=False, ncol=2); ax[1].axhline(0, color='k', lw=0.5)
+ax[2].set_ylabel('number of X-points'); ax[2].set_title('X-points along each sheet'); ax[2].legend(fontsize=7, frameon=False)
+ax[3].set_ylabel(r'|E$_z$| [B$_0$ v$_{A0}$]'); ax[3].set_title(r'E$_z$ = $\eta$J$_z$ - (v$\times$B)$_z$ at the X-points (mean)')
+ax[3].legend(fontsize=6, frameon=False)
 for x in ax: x.grid(color='#e6e6e6')
+ax[2].set_xlabel('t [s]'); ax[3].set_xlabel('t [s]')
 fig.tight_layout(); fig.savefig(os.path.join(out, 'reconnection_rate.png'), dpi=120); plt.close(fig)
 
 #---- energy budget (columns of TS: 0 t, 1 losses, 2 mag, 3 kin, 4 th, 6 ionisation energy [J/m])
