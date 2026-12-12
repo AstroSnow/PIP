@@ -29,9 +29,11 @@ Fixed issues are in the git history; this file lists what is still open.
 - Element line emission (bound-bound) and free-free emission are only included with
   `nei_lines=1` (default 0; tables atomic/<el>_lines.dat from atomic/make_ionloss.sh).
   Without it the elements radiate only by recombination: the NEI 8-element equilibrium
-  curve was 2-5% of CHIANTI's at 1e5-1e6 K (with it: 1-3% agreement). With He, C, O, Ne, Mg,
-  Si, Fe the line term makes the run ~5x slower than the ideal-gas run (512^2 low-beta test;
-  the per-cell line sum is evaluated at every implicit iteration: could be cached per step).
+  curve was 2-5% of CHIANTI's at 1e5-1e6 K (with it: 1-3% agreement). The line term itself
+  costs ~2% (evaluating it once per step, or from a finer table without exp, gave no
+  measurable gain). The cost of 8 elements is the 82 extra tracers: a step costs 4.6x the
+  ideal-gas run (256^2, same build and machine load), from the tracer advection, boundaries,
+  SLW diffusion and the implicit reaction step.
 - The radiative energy loss of the elements' recombination is chi + k T_e per
   recombination (approximate; the kinetic energy carried by radiative
   recombination is ~0.5-1 k T_e, and dielectronic recombination differs).
