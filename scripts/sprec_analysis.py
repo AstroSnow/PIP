@@ -28,6 +28,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import matplotlib.collections
+from matplotlib.colors import LogNorm
 
 CASES = ['ideal', 'eqchi', 'eqnei', 'nei']
 FEEDBACK = {'ideal': False, 'eqchi': True, 'eqnei': True, 'nei': True}   # ionisation energy taken from the gas
@@ -255,18 +256,23 @@ for t in tsel:
     Tmax = max(D[c]['T_nei'].max() for c in present); Tmin = min(D[c]['T_nei'].min() for c in present)
     qmax = max((-D[c]['Q_nei']).max() for c in present)
     xmax = max((D[c]['nhii'] / D[c]['ro_p']).max() for c in present)
+    xmin = max(min((D[c]['nhii'] / D[c]['ro_p']).min() for c in present), 1e-5)
     for j, c in enumerate(present):
         d = D[c]; ext = [-10, 10, -10, 10]; L0 = U[c]['L0'] / 1e3
         ext = [e * L0 for e in ext]
-        im0 = ax[0, j].imshow(d['T_nei'], origin='lower', extent=ext, cmap='inferno', vmin=Tmin, vmax=Tmax)
-        im1 = ax[1, j].imshow(d['nhii'] / d['ro_p'], origin='lower', extent=ext, cmap='viridis', vmin=0, vmax=xmax)
+        # log colour scales shared by all runs: the runs differ by orders of magnitude (e.g. ideal gas
+        # at 1e5-1e6 K, NEI at 1e4-4e4 K), so linear scales hide the structure of the cooler run
+        im0 = ax[0, j].imshow(d['T_nei'], origin='lower', extent=ext, cmap='inferno',
+                              norm=LogNorm(vmin=max(Tmin, 1e3), vmax=Tmax))
+        im1 = ax[1, j].imshow(np.maximum(d['nhii'] / d['ro_p'], xmin), origin='lower', extent=ext, cmap='viridis',
+                              norm=LogNorm(vmin=xmin, vmax=max(xmax, 1.01 * xmin)))
         im2 = ax[2, j].imshow(np.log10(np.maximum(-d['Q_nei'], 1e-30)), origin='lower', extent=ext, cmap='magma',
                               vmin=np.log10(qmax) - 4, vmax=np.log10(qmax))
         ax[0, j].set_title('%s\nt = %.0f s' % (LABEL[c], d['time'] * U[c]['t0']), fontsize=9)
         for i in range(3): ax[i, j].set_xlabel('x [km]')
     ax[0, 0].set_ylabel('y [km]'); ax[1, 0].set_ylabel('y [km]'); ax[2, 0].set_ylabel('y [km]')
-    fig.colorbar(im0, ax=ax[0, :], label='T [K]', shrink=0.8)
-    fig.colorbar(im1, ax=ax[1, :], label='H ionisation fraction', shrink=0.8)
+    fig.colorbar(im0, ax=ax[0, :], label='T [K] (log scale)', shrink=0.8)
+    fig.colorbar(im1, ax=ax[1, :], label='H ionisation fraction (log scale)', shrink=0.8)
     fig.colorbar(im2, ax=ax[2, :], label='log$_{10}$ losses [W m$^{-3}$]', shrink=0.8)
     fig.savefig(os.path.join(out, 'maps_t%05.1f.png' % t), dpi=110); plt.close(fig)
 say('plots written to ' + out)
