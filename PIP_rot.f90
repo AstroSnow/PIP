@@ -900,7 +900,8 @@ endif
 		xindex=floor((zhat-xmin)/xrange*size(expinttab(colloc,:)))
 
 		if (xindex .le. 0) xindex=1
-		if (xindex .ge. size(expinttab(colloc,:))) xindex=size(expinttab(colloc,:))-1
+		!(quadratic stencil xindex..xindex+2: at most size-2; was size-1, which read past the table)
+		if (xindex .ge. size(expinttab(colloc,:))-1) xindex=size(expinttab(colloc,:))-2
 
 		xindex0=xindex
 		xindex1=xindex+1
@@ -923,7 +924,7 @@ endif
 		xindex=floor((zhat-xmin)/xrange*size(radexpinttab(colloc,:)))
 
 		if (xindex .le. 0) xindex=1
-		if (xindex .ge. size(radexpinttab(colloc,:))) xindex=size(radexpinttab(colloc,:))-1
+		if (xindex .ge. size(radexpinttab(colloc,:))-1) xindex=size(radexpinttab(colloc,:))-2
 
 		xindex0=xindex
 		xindex1=xindex+1
