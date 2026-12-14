@@ -70,7 +70,7 @@ COMMON="flag_ini=shock_tube_ion ndim=1 ix=$NX jx=1 kx=1 flag_mpi=1 mpi_x=$NP mpi
  beta=$BETA n_norm=$N0 debug_option=3 debug_direction=1
  nlevels=5 flag_heat=0 flag_grav=0 flag_visc=0"
 declare -A MOD
-MOD[tf]="flag_eqs=PIP flag_IR=4 flag_IR_type=0 flag_col=2 col=1.0 t_IR=1.0e-5 flag_pip_imp=0 flag_nei=0"
+MOD[tf]="flag_eqs=PIP flag_IR=4 flag_IR_type=0 flag_col=2 col=1.0 t_IR=1.0e-5 flag_pip_imp=0 flag_nei=0 dt_init=1.0e-5 dt_growth=1.1"
 MOD[neih]="flag_eqs=MHD flag_IR=0 flag_nei=1 flag_nei_fb=1 nei_elements=none nei_order=2 nei_heat_eq=0 nei_ic_p=1"
 MOD[neihhe]="flag_eqs=MHD flag_IR=0 flag_nei=1 flag_nei_fb=1 nei_elements=he nei_lines=1 nei_order=2 nei_heat_eq=0 nei_ic_p=1"
 MOD[ideal]="flag_eqs=MHD flag_IR=0 flag_nei=0"
@@ -82,29 +82,53 @@ radset() {  # radiation settings of a set-up
     *) echo "unknown radiation $1" >&2; exit 1;;
   esac
 }
-#---- units per radiation set-up: probe the two-fluid initial equilibrium (x, Gm_rec_ref)
+#---- units per radiation set-up. The two-fluid n_norm is the initial ELECTRON density (total n_H =
+# n_norm/x); NEI's n_norm is n_H. The two-fluid n_norm = n_e is found self-consistently,
+# n_e = x(n_e) n_H with N0 = n_H, by secant iteration on log n_e; x(n_e) and Gm_rec_ref come from
+# short two-fluid probe runs (the initial equilibrium at T0).
+probe() {  # probe dir rad n_e -> prints "x Gm_rec_ref"
+  local p=$1
+  mkdir -p "$p/out"
+  for l in atomic atmos expintcalc ave_photon_energy_rec.hdf5; do ln -sfn "$SRC/$l" "$p/$l"; done
+  mkset "$p/setting.txt" $COMMON ${MOD[tf]} $(radset $2) ix=$((8*NP)) mpi_x=$NP T_norm=$T0 L_norm=1.0 \
+        n_norm=$3 t_IR=1.0e-5 tend=1.0e-6 dtout=1.0 domain_x=1.0 outdir="$p/out/" indir="$p/out/"
+  (cd "$p" && $MPIRUN -np $NP "$EXE" > log.txt 2>&1) || true
+  python3 -c "
+import re; log=open('$p/log.txt').read()
+print(1-float(re.search(r'Neutral fraction =\s*(\S+)',log).group(1)), float(re.search(r'broadcasting Gm_rec_ref=\s*(\S+)',log).group(1)))"
+}
 declare -A UNITS
 for r in $RADS; do
   p="$RUNS/probe_$r"
   if [ ! -f "$p/units.txt" ]; then
-    mkdir -p "$p/out"
-    for l in atomic atmos expintcalc ave_photon_energy_rec.hdf5; do ln -sfn "$SRC/$l" "$p/$l"; done
-    mkset "$p/setting.txt" $COMMON ${MOD[tf]} $(radset $r) ix=$((8*NP)) mpi_x=$NP T_norm=$T0 L_norm=1.0 \
-          t_IR=1.0e-5 tend=1.0e-6 dtout=1.0 domain_x=1.0 outdir="$p/out/" indir="$p/out/"
-    (cd "$p" && $MPIRUN -np $NP "$EXE" > log.txt 2>&1) || true
-    python3 - "$p/log.txt" "$T0" "$N0" "$BETA" "$SIGMA_IN" > "$p/units.txt" <<'PY'
-import sys, re, math
-log = open(sys.argv[1]).read(); T0, n0, beta, sig = map(float, sys.argv[2:6])
-fn = float(re.search(r'Neutral fraction =\s*(\S+)', log).group(1))
-g = float(re.search(r'broadcasting Gm_rec_ref=\s*(\S+)', log).group(1))
+    mkdir -p "$p"
+    # secant on f(l) = log(x(e^l) n_H) - l, l = log n_e
+    l1=$(python3 -c "import math; print(math.log(0.1*$N0))"); l2=$(python3 -c "import math; print(math.log(0.01*$N0))")
+    read x1 g1 < <(probe "$p/it" $r $(python3 -c "import math; print('%.8e'%math.exp($l1))"))
+    read x2 g2 < <(probe "$p/it" $r $(python3 -c "import math; print('%.8e'%math.exp($l2))"))
+    for it in $(seq 1 12); do
+      out=$(python3 -c "
+import math
+N=$N0; l1,l2,x1,x2=$l1,$l2,$x1,$x2
+f1=math.log(x1*N)-l1; f2=math.log(x2*N)-l2
+l3=l2-f2*(l2-l1)/(f2-f1) if f2!=f1 else l2
+print(l3, abs(f2))")
+      read l3 err <<< "$out"
+      l1=$l2; x1=$x2; l2=$l3
+      read x2 g2 < <(probe "$p/it" $r $(python3 -c "import math; print('%.8e'%math.exp($l2))"))
+      python3 -c "import sys; sys.exit(0 if $err<1e-7 else 1)" && break
+    done
+    ne=$(python3 -c "import math; print('%.8e'%math.exp($l2))")
+    python3 - "$T0" "$N0" "$BETA" "$SIGMA_IN" "$x2" "$g2" "$ne" > "$p/units.txt" <<'PY'
+import sys, math
+T0, nH, beta, sig, x, g, ne = map(float, sys.argv[1:8])
 k, mH, mp, gm = 1.380649e-23, 1.6735575e-27, 1.67262192e-27, 5.0 / 3.0
-x = 1.0 - fn
 V0 = math.sqrt(k * T0 * (1 + x) / (mH * beta / 2))
 ac = sig * math.sqrt(16 * k * T0 / (math.pi * mH)) / mH
-L0 = V0 / (ac * n0 * mH * math.sqrt(1 + x)); t0 = L0 / V0
-print('x=%.6e Gm_rec_ref=%.6e V0=%.6e L0=%.6e t0=%.6e' % (x, g, V0, L0, t0))
-print('TF="T_norm=%.6e L_norm=%.6e col=1.0 t_IR=%.6e"' % (T0, L0, t0 * g))
-print('NEI="T_norm=%.6e L_norm=%.6e"' % (mp * V0 ** 2 / (gm * k), L0))
+L0 = V0 / (ac * nH * mH * math.sqrt(1 + x)); t0 = L0 / V0
+print('x=%.6e n_e=%.6e n_H=%.6e Gm_rec_ref=%.6e V0=%.6e L0=%.6e t0=%.6e' % (x, ne, nH, g, V0, L0, t0))
+print('TF="T_norm=%.6e n_norm=%.6e L_norm=%.6e col=1.0 t_IR=%.6e"' % (T0, ne, L0, t0 * g))
+print('NEI="T_norm=%.6e n_norm=%.6e L_norm=%.6e"' % (mp * V0 ** 2 / (gm * k), nH, L0))
 PY
   fi
   head -1 "$p/units.txt" | sed "s/^/$r: /"
