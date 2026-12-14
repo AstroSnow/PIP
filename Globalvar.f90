@@ -85,6 +85,8 @@ use HDF5
   !0 <= t < pulse_tau, H0 such that the pulse alone takes the gas at x0 to equilibrium at pulse_T [K] (0: off)
   double precision,save :: pulse_T=0.d0, pulse_w=1.d0, pulse_tau=1.d0, pulse_x0=0.d0
   double precision,save :: ts_dt=0.d0 !time-series diagnostics every ts_dt (code time; 0 = off): outdir/timeseries.dat (+ spine.bin for sprec_nei)
+  double precision,save :: dt_init=0.d0, dt_growth=1.1d0 !ramp of the first steps: dt <= dt_init*dt_growth**nt (dt_init > 0)
+  integer,save :: nei_ic_p=0 !shock_tube_ion NEI feedback: 1 = keep p = beta/2 (actual gas), iterate T (0: keep the fully ionised T)
   integer,save :: nei_lines=0 !NEI: 1 = element line emission (atomic/<el>_lines.dat, CHIANTI) in the radiative losses
   double precision,save :: nei_heat_val=0.d0 !NEI: >0 uniform fixed heating [W m^-3] instead of the initial losses (restarts)
   integer,save :: nei_heat_eq=0 !NEI: 1 = fixed heating -Q(initial state) (flag_rad=2, flag_nei_fb=1)

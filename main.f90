@@ -18,7 +18,7 @@ program main
   use solver_rot,only:run_solver
   use scheme_rot,only:cfl
   use pip_rot,only:set_IR
-  use globalvar,only:flag_nei,nei_order,nei_merge
+  use globalvar,only:flag_nei,nei_order,nei_merge,dt_init,dt_growth
   use boundary_rot,only:PIPbnd
   use nei_rot,only:nei_update,nei_complete,nei_dt_pending
   use ts_rot,only:ts_write
@@ -40,6 +40,8 @@ program main
      ! calculate cfl condition  -----------------------------------------
      call cfl(U_h,U_m,dt)
      dt=dt*dtmod
+     !optional ramp of the first steps (dt_init > 0): dt <= dt_init*dt_growth**nt
+     if(dt_init.gt.0.d0) dt=min(dt,dt_init*dt_growth**min(nt,2000))
      !Back up the array
      U_m_backup=U_m
      U_h_backup=U_h  

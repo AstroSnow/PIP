@@ -88,7 +88,7 @@ module NEI_rot
        nei_diagnostics,nei_rates,nei_complete,nei_dt_pending,nei_electrons_per_H,&
        nei_T_fullion,nei_p_factor,nei_p_fullion,nei_rho_c,&
        nei_t0,nei_v0,nei_T_floor,nei_eps_code,nei_rad_on,nei_cool_on,nei_cool_diag,&
-       nei_acc_net,nei_acc_heat,nei_eion_sum
+       nei_acc_net,nei_acc_heat,nei_eion_sum,nei_composition
 
   double precision,parameter :: kboltz=1.380649d-23, m_proton=1.67262192d-27
   double precision,parameter :: eV=1.602176634d-19
@@ -1376,6 +1376,13 @@ contains
        e=e+U(:,:,:,1)*ep
     endif
   end function energy_tp
+
+  !! composition: elements per H atom (asum: the neutral gas has 1+asum particles per H) and the
+  !! particles per H when fully ionised (nfull)
+  subroutine nei_composition(a,nf)
+    double precision,intent(out)::a,nf
+    a=asum ; nf=nfull
+  end subroutine nei_composition
 
   !! sum of f times the cell volume over this rank's interior cells (code units)
   double precision function interior_sum(f)

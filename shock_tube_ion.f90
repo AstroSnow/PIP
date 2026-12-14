@@ -5,11 +5,11 @@ subroutine shock_tube_ion
        x,y,z,dx,dy,dz,n_fraction,debug_direction,debug_option,T0,n0,Nexcite,&
        f_p_ini,f_p_p_ini,n0fac,Gm_rec_ref,colrat,gm_ion,gm_rec,expinttab,nexcite0,n_levels,&
        flag_rad,radrat,rad_temp,gm_rec_rad,gm_ion_rad,&
-       flag_nei,flag_nei_fb,nei_ic_set,i_tr0,n_tracer,domain_x
+       flag_nei,flag_nei_fb,nei_ic_set,i_tr0,n_tracer,domain_x,nei_ic_p
   use scheme_rot,only:pv2cq_mhd,pv2cq_hd,get_Te_MHD
   use model_rot, only:set_coordinate,setcq
   use PIP_rot, only:get_col_ion_coeff,expintread,get_radrat_fixed
-  use NEI_rot, only:nei_set_equilibrium_T,nei_T_fullion,nei_p_factor
+  use NEI_rot, only:nei_composition,nei_set_equilibrium_T,nei_T_fullion,nei_p_factor
   implicit none
   double precision :: ro_h(1:ix,1:jx,1:kx),ro_m(1:ix,1:jx,1:kx)
   double precision :: vx_h(1:ix,1:jx,1:kx),vx_m(1:ix,1:jx,1:kx)
@@ -27,6 +27,8 @@ subroutine shock_tube_ion
   double precision ::b_theta(ix,jx,kx),b_phi(ix,jx,kx)
   double precision ::Te_p(ix,jx,kx),Gm_ion0(ix,jx,kx),Gm_rec0(ix,jx,kx)
   double precision ::T_nei_init(ix,jx,kx),xp_nei(ix,jx,kx)
+  double precision ::T_full_ic(ix,jx,kx),T_new_ic(ix,jx,kx),T_lo_ic(ix,jx,kx),T_hi_ic(ix,jx,kx),asum_ic,nfull_ic
+  integer :: n_it
   double precision::Eion(6) !Energy to ionise
   double precision f_n,f_p,f_p_n,f_p_p,start(3),end(3),B0
   double precision theta_p,phi_p,tmp,v_L(8),v_R(8),wtr,ioneq,Te_0,tfac,n1(6),tstep
@@ -321,7 +323,33 @@ call expintread
   !ionised gas, p = N n_H k T: p times N/Nfull (nei_p_factor; (1+x_p)/2 for
   !hydrogen), so the effective plasma beta is beta times that factor. Without feedback the set-up is unchanged (pure MHD)
   !and the tracers are put in equilibrium after the IC (Initial_rot).
-  if(flag_nei.ge.1 .and. flag_nei_fb.ge.1) then
+  !With nei_ic_p=1 the pressure is kept (p = beta B0^2/2 is that of the partially ionised gas:
+  !the beta of the actual gas) and T is iterated to it with the equilibrium ionisation,
+  !T = T_full*N_full/N_eq(T) (as the two-fluid set-up: same p, rho and B, gas at T_norm*... ).
+  if(flag_nei.ge.1 .and. flag_nei_fb.ge.1 .and. nei_ic_p.ge.1) then
+     call nei_T_fullion(ro_m,p_m,T_full_ic)
+     T_nei_init=T_full_ic
+     call nei_composition(asum_ic,nfull_ic)    !(N for the neutral gas: 1+asum; fully ionised: nfull)
+     call setcq(ro_m,vx_m,vy_m,vz_m,p_m,B_x,B_y,B_z,ro_h,vx_h,vy_h,vz_h,p_h)
+     U_m(:,:,:,i_tr0:i_tr0+n_tracer-1)=0.d0
+     !(bisection on g(T) = T N_eq(T)/N_full - T_full, increasing in T; the fixed-point update
+     ! T = T_full N_full/N_eq(T) oscillates where the ionisation changes steeply with T)
+     T_lo_ic=T_full_ic ; T_hi_ic=T_full_ic/((1.d0+asum_ic)/nfull_ic)*1.0001d0
+     do n_it=1,200
+        T_nei_init=0.5d0*(T_lo_ic+T_hi_ic)
+        call nei_set_equilibrium_T(U_m,T_nei_init)
+        call nei_p_factor(U_m,xp_nei)              !(N_eq/N_full)
+        where(T_nei_init*xp_nei.gt.T_full_ic)
+           T_hi_ic=T_nei_init
+        elsewhere
+           T_lo_ic=T_nei_init
+        end where
+        if(maxval(T_hi_ic/T_lo_ic-1.d0).lt.1.d-13) exit
+     enddo
+     nei_ic_set=.true.
+     if(my_rank.eq.0) print*,'shock_tube_ion NEI feedback (nei_ic_p=1, pressure kept): T_init [K] =',&
+          maxval(T_nei_init),' N/N_full =',maxval(xp_nei)
+  else if(flag_nei.ge.1 .and. flag_nei_fb.ge.1) then
      call nei_T_fullion(ro_m,p_m,T_nei_init)
      call nei_set_equilibrium_T(U_m,T_nei_init)
      call nei_p_factor(U_m,xp_nei)              !(here N/N_fullion)
