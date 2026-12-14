@@ -21,6 +21,7 @@ program main
   use globalvar,only:flag_nei,nei_order,nei_merge
   use boundary_rot,only:PIPbnd
   use nei_rot,only:nei_update,nei_complete,nei_dt_pending
+  use ts_rot,only:ts_write
   implicit none
   double precision::dtnew,dtmod,dt_nei1
   dtmod=1.d0
@@ -28,6 +29,7 @@ program main
   ! initial setting
   !----------------------------------------------------------------------|
   call prologue
+  call ts_write(U_m)          !time series (ts_dt > 0): the initial state
   !----------------------------------------------------------------------|
   ! Time intergration
   !----------------------------------------------------------------------|
@@ -79,6 +81,7 @@ program main
 		 ! Output of simulation data  ---------------------------------------
 		 if (dt.ne.dt) print *, my_rank,dt
 		 time=time+dt !! NB: dt can be modified by STS routines
+		 call ts_write(U_m)   !time series (ts_dt > 0)
 		 call output(0)
 		 dtmod=1.d0
 	     ! Error check  -----------------------------------------------------

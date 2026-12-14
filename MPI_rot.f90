@@ -508,6 +508,18 @@ contains
     a=b
   end subroutine mpi_sum_array
 
+  !! element-wise reduction of an array over all ranks: itype 1 = min, 3 = max (as mpi_double_interface)
+  subroutine mpi_minmax_array(a,n,itype)
+    integer,intent(in)::n,itype
+    double precision,intent(inout)::a(n)
+    double precision::b(n)
+    integer::op
+    op=MPI_MIN
+    if(itype.eq.3) op=MPI_MAX
+    call mpi_allreduce(a(1),b(1),n,mpi_double_precision,op,mpi_comm_world,ierr)
+    a=b
+  end subroutine mpi_minmax_array
+
   subroutine end_mpi
     call mpi_finalize(ierr)
   end subroutine end_mpi

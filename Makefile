@@ -1,7 +1,7 @@
 TARGET = a.out
 OBJECTS = rand_compat.o Util_rot.o BMP_rot.o Matrix_rot.o \
 	Globalvar.o NEI_elements.o Parameters.o MPI_rot.o Boundary_rot.o Scheme_rot.o \
-	Res_rot.o Gra_rot.o PIP_rot.o NEI_rot.o HC_rot.o Visc_rot.o\
+	Res_rot.o Gra_rot.o PIP_rot.o NEI_rot.o TS_rot.o HC_rot.o Visc_rot.o\
 	IOT_rot.o IO_rot.o   \
 	HLL_rot.o Model_rot.o \
 	Solver_rot.o\

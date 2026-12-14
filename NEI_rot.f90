@@ -77,7 +77,7 @@ module NEI_rot
   use globalvar,only:ix,jx,kx,nvar_m,gm,T0,n0,L0,n_levels,n_tracer,i_tr0,&
        flag_nei,flag_nei_fb,nei_order,nei_tab,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
        pr_lim,he_abund,rad_dil,rad_field,rad_spec_file,nei_heat_eq,cool_file,nei_eqmode,nei_heat_val,x,y,z,&
-       pulse_T,pulse_w,pulse_tau,pulse_x0,time,nei_lines
+       pulse_T,pulse_w,pulse_tau,pulse_x0,time,nei_lines,ts_dt,margin,ndim,dx,dy,dz
   use NEI_elements,only:n_el,el_sym,el_Z,el_mass,el_nst,el_off,el_A,nei_abund_setting
   use PIP_rot,only:get_col_ion_coeff,expintread,expint1_scaled
   use Boundary_rot,only:PIPbnd
@@ -87,7 +87,8 @@ module NEI_rot
   public :: initialize_nei,nei_update,nei_set_equilibrium,nei_set_equilibrium_T,&
        nei_diagnostics,nei_rates,nei_complete,nei_dt_pending,nei_electrons_per_H,&
        nei_T_fullion,nei_p_factor,nei_p_fullion,nei_rho_c,&
-       nei_t0,nei_v0,nei_T_floor,nei_eps_code,nei_rad_on,nei_cool_on,nei_cool_diag
+       nei_t0,nei_v0,nei_T_floor,nei_eps_code,nei_rad_on,nei_cool_on,nei_cool_diag,&
+       nei_acc_net,nei_acc_heat,nei_eion_sum
 
   double precision,parameter :: kboltz=1.380649d-23, m_proton=1.67262192d-27
   double precision,parameter :: eV=1.602176634d-19
@@ -174,6 +175,10 @@ module NEI_rot
   !! fixed heating (nei_heat_eq=1, with rad_fb): -Q of the initial state (code units),
   !! set at the first reaction step, so that the initial state is in energy balance
   double precision,allocatable,save :: nei_Hfix(:,:,:)
+  !! time-series accounting (ts_dt > 0): cumulative net energy source of the reaction steps
+  !! (radiation + heating: change of thermal + ionisation/excitation energy) and cumulative
+  !! heating, integrated over this rank's interior cells (code units: energy per unit length in z)
+  double precision,save :: nei_acc_net=0.d0, nei_acc_heat=0.d0
   !! heating pulse (pulse_T > 0): rate profile during the pulse and the rate applied in the
   !! present reaction step (code units)
   double precision,allocatable,save :: nei_Hpul(:,:,:),nei_Hp(:,:,:)
@@ -1343,10 +1348,71 @@ contains
   subroutine nei_update(U,dt)
     double precision,intent(inout)::U(ix,jx,kx,nvar_m)
     double precision,intent(in)::dt
+    double precision::e0,h
+    if(flag_nei.le.0) return
+    if(ts_dt.le.0.d0) then
+       call nei_update_core(U,dt)
+       return
+    endif
+    e0=interior_sum(energy_tp(U))
+    call nei_update_core(U,dt)
+    nei_acc_net=nei_acc_net+interior_sum(energy_tp(U))-e0
+    h=0.d0
+    if(allocated(nei_Hfix)) h=h+interior_sum(nei_Hfix)
+    if(allocated(cool_H)) h=h+interior_sum(cool_H)
+    if(pulse_on) h=h+interior_sum(nei_Hp)
+    nei_acc_heat=nei_acc_heat+h*dt
+  end subroutine nei_update
+
+  !! thermal + ionisation/excitation energy density (the energy the reaction step changes);
+  !! passive runs: the total energy (only the table cooling changes it)
+  function energy_tp(U) result(e)
+    double precision,intent(in)::U(ix,jx,kx,nvar_m)
+    double precision::e(ix,jx,kx),Z(ix,jx,kx,nz),ep(ix,jx,kx)
+    e=U(:,:,:,5)
+    if(flag_nei_fb.ge.1) then
+       call nei_get_X(U,Z)
+       call nei_epot(Z,ep)
+       e=e+U(:,:,:,1)*ep
+    endif
+  end function energy_tp
+
+  !! sum of f times the cell volume over this rank's interior cells (code units)
+  double precision function interior_sum(f)
+    double precision,intent(in)::f(ix,jx,kx)
+    integer::i,j,k,i0,i1,j0,j1,k0,k1
+    double precision::vol
+    i0=margin(1)+1 ; i1=ix-margin(1)
+    j0=1 ; j1=jx ; k0=1 ; k1=kx
+    if(ndim.ge.2) then ; j0=margin(2)+1 ; j1=jx-margin(2) ; endif
+    if(ndim.ge.3) then ; k0=margin(3)+1 ; k1=kx-margin(3) ; endif
+    interior_sum=0.d0
+    do k=k0,k1; do j=j0,j1; do i=i0,i1
+       vol=dx(i)
+       if(ndim.ge.2) vol=vol*dy(j)
+       if(ndim.ge.3) vol=vol*dz(k)
+       interior_sum=interior_sum+f(i,j,k)*vol
+    enddo; enddo; enddo
+  end function interior_sum
+
+  !! ionisation/excitation energy rho*epot summed over this rank's interior (code units; 0 for
+  !! passive tracers)
+  double precision function nei_eion_sum(U)
+    double precision,intent(in)::U(ix,jx,kx,nvar_m)
+    double precision::Z(ix,jx,kx,nz),ep(ix,jx,kx)
+    nei_eion_sum=0.d0
+    if(flag_nei.le.0 .or. flag_nei_fb.le.0) return
+    call nei_get_X(U,Z)
+    call nei_epot(Z,ep)
+    nei_eion_sum=interior_sum(U(:,:,:,1)*ep)
+  end function nei_eion_sum
+
+  subroutine nei_update_core(U,dt)
+    double precision,intent(inout)::U(ix,jx,kx,nvar_m)
+    double precision,intent(in)::dt
     double precision::Utmp(ix,jx,kx,nvar_m)
     integer::nsub,isub
     logical::ok
-    if(flag_nei.le.0) return
     if(pulse_T.gt.0.d0) call nei_pulse_set(U,dt)
     if(nei_eqmode.ge.1) then
        !! equilibrium ionisation: table losses/heating, then the equilibrium at the same
@@ -1374,7 +1440,7 @@ contains
        endif
     enddo
     U=Utmp
-  end subroutine nei_update
+  end subroutine nei_update_core
 
   !! ===================== Table radiative cooling (cool_file) =====================
   !! For passive NEI runs (flag_nei_fb=0): optically thin losses from an equilibrium loss
