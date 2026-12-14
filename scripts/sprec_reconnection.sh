@@ -4,6 +4,7 @@
 # four runs at 1024^2 on one machine (written for tonkotsu.ex.ac.uk).
 #
 #   ideal : ideal gas (fully ionised H+He, fixed mu), CHIANTI H+He loss curve
+#   mhd   : ideal gas without radiative losses or heating (upper bound on the temperature)
 #   eqchi : equilibrium ionisation (feedback EOS + ionisation energy), CHIANTI curve
 #   eqnei : equilibrium ionisation, equilibrium loss curve of the PIP NEI atomic model
 #   nei   : non-equilibrium ionisation, losses from the NEI rates (self-consistent)
@@ -32,6 +33,9 @@
 #   NOISE=0 NMODES=64     seed: 0 single mode, 1 broadband noise (NMODES modes, random phases)
 #   EPS=1.0e-3            seed amplitude (vector potential)
 #   TAG=""                appended to the run folder names (e.g. TAG=_set2)
+#   NEI_LINES=0           nei_lines of the nei case (1: He line emission + free-free in the NEI losses)
+#   TS_DT=0               time-series diagnostics every TS_DT t0 (outdir/timeseries.dat, spine.bin; 0: off)
+#   SKIP_BUILD=0          1: use the existing build in SRC (no fetch/checkout/make; for concurrent calls)
 #   N=1024                grid points per direction
 #   TEND=60 DTOUT=1       end time and output interval [t0 = 2.72 s]
 #   CASES="ideal eqchi eqnei nei"   which runs
@@ -63,6 +67,11 @@ for c in git make h5pfc python3 $MPIRUN; do
 done
 
 #---- code: clone (or update) and build the pinned version of branch nei
+NEI_LINES=${NEI_LINES:-0}; TS_DT=${TS_DT:-0}; SKIP_BUILD=${SKIP_BUILD:-0}
+if [ "$SKIP_BUILD" = 1 ]; then
+  [ -x "$SRC/a.out" ] || { echo "SKIP_BUILD=1 but no executable $SRC/a.out"; exit 1; }
+  cd "$SRC"; echo "using the existing build: PIP $(git log --oneline -1)"
+else
 if [ ! -d "$SRC/.git" ]; then
   git clone -b nei "$REPO" "$SRC"
 fi
@@ -72,6 +81,7 @@ git checkout -q "$COMMIT"
 make -r OPT=1 > build.log 2>&1 || { echo "build failed: $SRC/build.log"; exit 1; }   # production flags (Makefile: OPT=1)
 [ -x a.out ] || { echo "no executable"; exit 1; }
 echo "built PIP $(git log --oneline -1)"
+fi
 
 #---- settings: the repository setting.txt with the overrides of each case
 mkset() {   # mkset outfile key=value ...
@@ -99,12 +109,13 @@ COMMON="flag_ini=sprec_nei flag_eqs=MHD ndim=2 ix=$N jx=$N kx=1 mpi_z=1
  sp_width=$WIDTH sp_noise=$NOISE sp_nmodes=$NMODES
  flag_heat=0 flag_grav=0 flag_visc=0 flag_IR=0 flag_restart=-1
  flag_nei=1 nei_elements=he nlevels=5 beta=$BETA T_norm=$TNORM n_norm=1.0e17 L_norm=1.0e5
- flag_rad=2 rad_dil=0.0 nei_heat_eq=1 debug_parameter=$EPS tend=$TEND dtout=$DTOUT"
+ flag_rad=2 rad_dil=0.0 nei_heat_eq=1 debug_parameter=$EPS tend=$TEND dtout=$DTOUT ts_dt=$TS_DT"
 declare -A CASE
 CASE[ideal]="flag_nei_fb=0 cool_file=atomic/radloss_h_he_ext.dat"
 CASE[eqchi]="flag_nei_fb=1 nei_eqmode=1 cool_file=atomic/radloss_h_he_ext.dat"
 CASE[eqnei]="flag_nei_fb=1 nei_eqmode=1 cool_file=atomic/radloss_nei_h_he.dat"
-CASE[nei]="flag_nei_fb=1 nei_eqmode=0 cool_file=none"
+CASE[nei]="flag_nei_fb=1 nei_eqmode=0 cool_file=none nei_lines=$NEI_LINES"
+CASE[mhd]="flag_nei_fb=0 cool_file=none"
 
 mkdir -p "$RUNS"
 pids=""
