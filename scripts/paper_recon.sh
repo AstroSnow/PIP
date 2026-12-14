@@ -38,7 +38,7 @@ disk() {  # disk  N  nruns  tend : rough disk need in GB
 
 # build once (no runs), then every run uses SKIP_BUILD=1 (concurrent runs share the build)
 echo "== build"
-CASES="" bash "$HERE/sprec_reconnection.sh"
+BUILD_ONLY=1 bash "$HERE/sprec_reconnection.sh"
 export SKIP_BUILD=1
 
 run_one() {  # run_one beta case N tend

@@ -36,6 +36,7 @@
 #   NEI_LINES=0           nei_lines of the nei case (1: He line emission + free-free in the NEI losses)
 #   TS_DT=0               time-series diagnostics every TS_DT t0 (outdir/timeseries.dat, spine.bin; 0: off)
 #   SKIP_BUILD=0          1: use the existing build in SRC (no fetch/checkout/make; for concurrent calls)
+#   BUILD_ONLY=0          1: only clone/update and build, start no runs
 #   N=1024                grid points per direction
 #   TEND=60 DTOUT=1       end time and output interval [t0 = 2.72 s]
 #   CASES="ideal eqchi eqnei nei"   which runs
@@ -82,6 +83,7 @@ make -r OPT=1 > build.log 2>&1 || { echo "build failed: $SRC/build.log"; exit 1;
 [ -x a.out ] || { echo "no executable"; exit 1; }
 echo "built PIP $(git log --oneline -1)"
 fi
+[ "${BUILD_ONLY:-0}" = 1 ] && { echo "BUILD_ONLY=1: no runs started"; exit 0; }
 
 #---- settings: the repository setting.txt with the overrides of each case
 mkset() {   # mkset outfile key=value ...
