@@ -84,7 +84,7 @@ none:cool_file; NEI passive (flag_nei_fb=0) or equilibrium (nei_eqmode=1) runs: 
 1.1:dt_growth; growth factor per step of the dt_init ramp
 0:nei_ic_p; shock_tube_ion with NEI feedback: 1 = keep the pressure beta B0^2/2 for the partially ionised gas and iterate T to it (as the two-fluid set-up); 0 = start at the fully ionised temperature and lower p
 0.0:ts_dt; time-series diagnostics every ts_dt [code time] (0: off): outdir/timeseries.dat (box-integrated energies, cumulative radiated energy and heating) and, for sprec_nei, outdir/spine.bin (A_z along the two sheet spines, for the reconnection rate)
-0:nei_lines; NEI elements with flag_rad=2: 1 = add the elements' line emission (bound-bound, per ion from atomic/<el>_lines.dat, atomic/make_ionloss.sh, CHIANTI); 0 = only recombination radiation for the elements (H lines are always computed)
+0:nei_lines; NEI elements with flag_rad=2: 1 = add the elements' line emission (bound-bound, per ion from atomic/<el>_lines.dat, atomic/make_ionloss.sh, CHIANTI); 0 = only recombination radiation for the elements (H lines and the free-free emission of all ions are always computed)
 0.0:pulse_T; NEI heating pulse: target temperature [K] (0: off); H = H0 exp(-((x-pulse_x0)/pulse_w)^2) for 0 <= t < pulse_tau, H0 = energy to take the gas at pulse_x0 to equilibrium at pulse_T (at fixed density) / pulse_tau; NEI (flag_rad=2, feedback) or equilibrium mode (nei_eqmode=1)
 1.0:pulse_w; NEI heating pulse: Gaussian half-width [L0]
 1.0:pulse_tau; NEI heating pulse: duration [t0]

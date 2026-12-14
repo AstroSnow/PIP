@@ -26,8 +26,10 @@ Fixed issues are in the git history; this file lists what is still open.
   the Lyman lines and continuum (optically thick in the chromosphere) and
   Lyman-alpha cooling are overestimated there. `flag_rad=3` (T_rad = T for
   Lyman) is not supported with NEI.
-- Element line emission (bound-bound) and free-free emission are only included with
-  `nei_lines=1` (default 0; tables atomic/<el>_lines.dat from atomic/make_ionloss.sh).
+- Element line emission (bound-bound) is only included with `nei_lines=1` (default 0;
+  tables atomic/<el>_lines.dat from atomic/make_ionloss.sh). Free-free emission of all ions
+  is always part of the radiative source (flag_rad=2); before 14 Dec 2026 it was only added
+  with `nei_lines=1` and elements, so earlier hydrogen-only runs had no free-free.
   Without it the elements radiate only by recombination: the NEI 8-element equilibrium
   curve was 2-5% of CHIANTI's at 1e5-1e6 K (with it: 1-3% agreement). The line term itself
   costs ~2% (evaluating it once per step, or from a finer table without exp, gave no

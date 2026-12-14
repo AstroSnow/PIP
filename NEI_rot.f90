@@ -907,24 +907,23 @@ contains
        enddo
        qs=qs+el_A(e)*qe
     enddo
-    !! element line emission: - n_e sum_e A_e sum_s y_s P_s(T) per H atom
-    if(allocated(el_lnP)) qs=qs-cell_lines(nei_Tc(i,j,k),Zc,rho)
+    !! free-free emission of all ions (always), and element line emission (nei_lines=1):
+    !! - n_e [sum_i z_i^2 n_i/n_H cff sqrt(T) + sum_e A_e sum_s y_s P_s(T)] per H atom
+    qs=qs-cell_lines(nei_Tc(i,j,k),Zc,rho)
     !! per H atom [W] -> code units: n_H = rho n0, energy unit n0 mfac gm k T0, time t0
     cell_Q=rho*qs*nei_t0/(mfac*gm*kboltz*T0)
   end function cell_Q
 
-  !! Element line power per H atom [W] of one cell: n_e sum_e A_e sum_s y_s P_s(T)
-  !! (stages with y_s < 1e-12 skipped; ln P interpolated linearly in log10 T, clamped to the table),
-  !! plus the free-free emission of all ions, n_e sum_i z_i^2 n_i 1.426e-40 g_ff sqrt(T) [W m^-3]
-  !! with a mean Gaunt factor g_ff = 1.2 (dominant for fully ionised gas above ~1e6 K)
+  !! Free-free emission of all ions per H atom [W], n_e sum_i z_i^2 n_i 1.426e-40 g_ff sqrt(T) [W m^-3]
+  !! with a mean Gaunt factor g_ff = 1.2 (dominant for fully ionised gas above ~1e6 K), always;
+  !! plus, when the line tables are loaded (nei_lines=1), the element line power
+  !! n_e sum_e A_e sum_s y_s P_s(T) (stages with y_s < 1e-12 skipped; ln P interpolated linearly in
+  !! log10 T, clamped to the table)
   double precision function cell_lines(T,Zc,rho)
     double precision,intent(in)::T,Zc(nz),rho
     double precision,parameter::cff=1.426d-40*1.2d0
     double precision::u,w,qel,sl,y,z2
     integer::m,e,o,s,j
-    u=(log10(max(T,1.d0))-lp_lT0)/lp_dlT
-    m=min(max(int(u)+1,1),lp_n-1)
-    w=min(max(u-dble(m-1),0.d0),1.d0)
     !! electrons per H atom, and sum of z^2 over the ions per H atom
     qel=Zc(nh) ; z2=Zc(nh)
     do e=1,n_el
@@ -935,16 +934,21 @@ contains
        enddo
     enddo
     cell_lines=0.d0
-    do e=1,n_el
-       o=el_off(e)
-       sl=0.d0
-       do s=1,el_nst(e)-1
-          y=Zc(o+s-1)
-          if(y.lt.1.d-12) cycle
-          sl=sl+y*exp((1.d0-w)*el_lnP(m,s,e)+w*el_lnP(m+1,s,e))
+    if(allocated(el_lnP)) then
+       u=(log10(max(T,1.d0))-lp_lT0)/lp_dlT
+       m=min(max(int(u)+1,1),lp_n-1)
+       w=min(max(u-dble(m-1),0.d0),1.d0)
+       do e=1,n_el
+          o=el_off(e)
+          sl=0.d0
+          do s=1,el_nst(e)-1
+             y=Zc(o+s-1)
+             if(y.lt.1.d-12) cycle
+             sl=sl+y*exp((1.d0-w)*el_lnP(m,s,e)+w*el_lnP(m+1,s,e))
+          enddo
+          cell_lines=cell_lines+el_A(e)*sl
        enddo
-       cell_lines=cell_lines+el_A(e)*sl
-    enddo
+    endif
     cell_lines=(cell_lines+cff*sqrt(T)*z2)*qel*rho*n0
   end function cell_lines
 

@@ -87,7 +87,7 @@ use HDF5
   double precision,save :: ts_dt=0.d0 !time-series diagnostics every ts_dt (code time; 0 = off): outdir/timeseries.dat (+ spine.bin for sprec_nei)
   double precision,save :: dt_init=0.d0, dt_growth=1.1d0 !ramp of the first steps: dt <= dt_init*dt_growth**nt (dt_init > 0)
   integer,save :: nei_ic_p=0 !shock_tube_ion NEI feedback: 1 = keep p = beta/2 (actual gas), iterate T (0: keep the fully ionised T)
-  integer,save :: nei_lines=0 !NEI: 1 = element line emission (atomic/<el>_lines.dat, CHIANTI) in the radiative losses
+  integer,save :: nei_lines=0 !NEI: 1 = element line emission (atomic/<el>_lines.dat, CHIANTI) in the radiative losses (free-free always)
   double precision,save :: nei_heat_val=0.d0 !NEI: >0 uniform fixed heating [W m^-3] instead of the initial losses (restarts)
   integer,save :: nei_heat_eq=0 !NEI: 1 = fixed heating -Q(initial state) (flag_rad=2, flag_nei_fb=1)
   integer,save :: rad_field=1 !NEI radiation field: 1 W*B_nu(rad_temp), 2 tabulated (rad_spec_file, times rad_dil)
