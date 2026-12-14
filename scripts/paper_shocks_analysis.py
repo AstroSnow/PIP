@@ -38,12 +38,22 @@ def setting(d, key):
 def sq(h, k):
     return np.squeeze(h[k][()]) if k in h else None
 
+def v0_of(d):
+    """velocity unit [km/s] of a run: NEI/ideal sqrt(gamma k T_norm/m_p); two-fluid from the probe units"""
+    if setting(d, 'flag_eqs') == 'PIP':
+        rad = re.search(r'_(rad\d)_', os.path.basename(d)).group(1)
+        u = open(os.path.join(os.path.dirname(d), 'probe_' + rad, 'units.txt')).readline()
+        return float(re.search(r'V0=(\S+)', u).group(1)) / 1e3
+    Tn = float(setting(d, 'T_norm').replace('d', 'e'))
+    return np.sqrt(gm * 1.380649e-23 * Tn / 1.67262192e-27) / 1e3
+
 def load(d, idx):
     fs = sorted(glob.glob(os.path.join(d, 'out', 't*.h5')))
     if not fs: return None
     h = h5py.File(fs[idx], 'r'); h0 = h5py.File(fs[0], 'r')
     t = float(h['time'][()]); x = np.squeeze(h['xgrid'][()]); ins = slice(3, -3)
-    r = dict(t=t, xi=x[ins] / max(t, 1e-30), by=sq(h, 'by')[ins])
+    v0 = v0_of(d)
+    r = dict(t=t, xi=x[ins] / max(t, 1e-30) * v0, by=sq(h, 'by')[ins])   # x/t in km/s
     if 'ro_n' in h:          # two-fluid
         rn, rp = sq(h, 'ro_n'), sq(h, 'ro_p')
         pn = (gm - 1) * (sq(h, 'en_n') - 0.5 * sq(h, 'mx_n') ** 2 / rn)
@@ -93,7 +103,7 @@ for rad in sorted({k[1] for k in runs}):
         ax[0].set_title('field-reversal Riemann problem, %s, t = %g (collision times)' % (rad, te))
         ax[1].set_ylabel(r'$v_x$ (two-fluid: ions solid, neutrals dashed)')
         ax[2].set_ylabel('T [K] (two-fluid: plasma solid, neutrals dashed)')
-        ax[3].set_ylabel('H ionisation fraction'); ax[4].set_ylabel(r'$B_y$'); ax[4].set_xlabel('x / t')
+        ax[3].set_ylabel('H ionisation fraction'); ax[4].set_ylabel(r'$B_y$'); ax[4].set_xlabel('x / t  [km s$^{-1}$]')
         for x in ax: x.grid(color='#e6e6e6')
         fig.tight_layout(); fig.savefig(os.path.join(out, 'shocks_%s_t%g.png' % (rad, te)), dpi=110); plt.close(fig)
 summ.close()

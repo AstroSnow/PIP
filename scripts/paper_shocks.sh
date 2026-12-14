@@ -25,6 +25,7 @@
 #        time (two-fluid col = 1, flag_col=2: alpha = col sqrt(T/T0) / sqrt(1+x) at the start)
 #   two-fluid: t_IR = t0 Gm_rec_ref (rates in s^-1 -> code: rate t_IR / Gm_rec_ref)
 #   NEI: T_norm = m_p V0^2/(gamma k), L_norm = L0, n_norm = n0, nei_ic_p=1 (same p, rho, B, T)
+#   NEI H+He: same n_H, T0 and beta (T_norm = T0 (1+A+x)/(gamma beta/2 mfac)), same t0
 #
 # Usage:  bash paper_shocks.sh              (uses the a.out of the repository this script is in)
 # Options (environment): RUNS (default $PWD/shock_runs), MODELS ("tf neih neihhe ideal"),
@@ -129,6 +130,11 @@ L0 = V0 / (ac * nH * mH * math.sqrt(1 + x)); t0 = L0 / V0
 print('x=%.6e n_e=%.6e n_H=%.6e Gm_rec_ref=%.6e V0=%.6e L0=%.6e t0=%.6e' % (x, ne, nH, g, V0, L0, t0))
 print('TF="T_norm=%.6e n_norm=%.6e L_norm=%.6e col=1.0 t_IR=%.6e"' % (T0, ne, L0, t0 * g))
 print('NEI="T_norm=%.6e n_norm=%.6e L_norm=%.6e"' % (mp * V0 ** 2 / (gm * k), nH, L0))
+# H+He: same n_H, T0 and beta of the actual gas (helium neutral at T0, same hydrogen x):
+# T = T_norm gamma (p/rho) mfac/N  ->  T_norm = T0 N/(gamma beta/2 mfac); same t0 (L0 scaled with V0)
+A, mfac = 0.085, 1.0 + 4.0 * 0.085
+Th = T0 * (1 + A + x) / (gm * beta / 2 * mfac); Vh = math.sqrt(gm * k * Th / mp)
+print('NEIHHE="T_norm=%.6e n_norm=%.6e L_norm=%.6e"' % (Th, nH, Vh * t0))
 PY
   fi
   head -1 "$p/units.txt" | sed "s/^/$r: /"
@@ -143,8 +149,8 @@ for t in $TENDS; do for r in $RADS; do for m in $MODELS; do
   R=$(radset $r)
   # radiative ideal MHD: passive tracers + the CHIANTI hydrogen loss curve
   [ $r = rad2 ] && [ $m = ideal ] && R="$R flag_nei=1 flag_nei_fb=0 nei_elements=none cool_file=atomic/radloss_h_ext.dat nei_heat_eq=0"
-  eval "$(grep -E '^(TF|NEI)=' "${UNITS[$r]}")"
-  if [ $m = tf ]; then U="$TF"; else U="$NEI"; fi
+  eval "$(grep -E '^(TF|NEI|NEIHHE)=' "${UNITS[$r]}")"
+  case $m in tf) U="$TF";; neihhe) U="$NEIHHE";; *) U="$NEI";; esac
   dom=$(python3 -c "print(1.5*$t)"); dto=$(python3 -c "print($t/10.)")
   mkdir -p "$d/out"
   ln -s "$SRC/atomic" "$d/atomic"; ln -s "$SRC/atmos" "$d/atmos"; ln -s "$SRC/expintcalc" "$d/expintcalc"
