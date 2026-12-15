@@ -92,6 +92,8 @@ U = {c: units(c) for c in present}
 m = re.search(r'element\s+he:.*?n/n_H = (\S+),', open(os.path.join(rundir(present[0]), 'log.txt')).read())
 U_he = float(m.group(1)) if m else 0.085
 atomic = os.path.join(rundir(present[0]), 'atomic')
+if not os.path.isfile(os.path.join(atomic, 'radloss_h_he_ext.dat')):     # runs copied without the atomic link
+    atomic = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'atomic')
 curves = {'NEI-model equilibrium (eqnei)': curve(os.path.join(atomic, 'radloss_nei_h_he.dat')),
           'CHIANTI H+He (ideal, eqchi)': curve(os.path.join(atomic, 'radloss_h_he_ext.dat'))}
 summ = open(os.path.join(out, 'summary.txt'), 'w')
