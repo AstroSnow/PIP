@@ -47,6 +47,11 @@ def v0_of(d):
     Tn = float(setting(d, 'T_norm').replace('d', 'e'))
     return np.sqrt(gm * 1.380649e-23 * Tn / 1.67262192e-27) / 1e3
 
+def kin(h, ro, f):
+    """kinetic energy density of fluid f ('p' or 'n'), all three momentum components
+    (the field reversal drives v_y as well as v_x)"""
+    return 0.5 * sum(sq(h, 'm%s_%s' % (c, f)) ** 2 for c in 'xyz') / ro
+
 def load(d, idx):
     fs = sorted(glob.glob(os.path.join(d, 'out', 't*.h5')))
     if not fs: return None
@@ -56,8 +61,8 @@ def load(d, idx):
     r = dict(t=t, xi=x[ins] / max(t, 1e-30) * v0, by=sq(h, 'by')[ins])   # x/t in km/s
     if 'ro_n' in h:          # two-fluid
         rn, rp = sq(h, 'ro_n'), sq(h, 'ro_p')
-        pn = (gm - 1) * (sq(h, 'en_n') - 0.5 * sq(h, 'mx_n') ** 2 / rn)
-        pp = (gm - 1) * (sq(h, 'en_p') - 0.5 * sq(h, 'mx_p') ** 2 / rp - 0.5 * (sq(h, 'bx') ** 2 + sq(h, 'by') ** 2 + sq(h, 'bz') ** 2))
+        pn = (gm - 1) * (sq(h, 'en_n') - kin(h, rn, 'n'))
+        pp = (gm - 1) * (sq(h, 'en_p') - kin(h, rp, 'p') - 0.5 * (sq(h, 'bx') ** 2 + sq(h, 'by') ** 2 + sq(h, 'bz') ** 2))
         rn0, rp0 = sq(h0, 'ro_n')[5], sq(h0, 'ro_p')[5]
         pn0 = (gm - 1) * sq(h0, 'en_n')[5]
         pp0 = (gm - 1) * (sq(h0, 'en_p')[5] - 0.5 * (sq(h0, 'bx')[5] ** 2 + sq(h0, 'by')[5] ** 2 + sq(h0, 'bz')[5] ** 2))
@@ -71,7 +76,7 @@ def load(d, idx):
         if 'T_nei' in h:
             r.update(T=sq(h, 'T_nei')[ins], xion=(sq(h, 'nhii') / ro)[ins])
         else:
-            pr = (gm - 1) * (sq(h, 'en_p') - 0.5 * sq(h, 'mx_p') ** 2 / ro - 0.5 * (sq(h, 'bx') ** 2 + sq(h, 'by') ** 2 + sq(h, 'bz') ** 2))
+            pr = (gm - 1) * (sq(h, 'en_p') - kin(h, ro, 'p') - 0.5 * (sq(h, 'bx') ** 2 + sq(h, 'by') ** 2 + sq(h, 'bz') ** 2))
             Tn = float(setting(d, 'T_norm').replace('d', 'e'))
             r.update(T=(Tn * 0.5 * gm * pr / ro)[ins], xion=np.ones_like(ro[ins]))
     return r
