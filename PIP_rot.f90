@@ -227,7 +227,9 @@ contains
 	if(mod(flag_col,2) .eq. 1) then
 		arb_heat=Gm_ion*U_h(:,:,:,1)*(13.6d0/gm/T0/8.6173e-5)
 	elseif(mod(flag_col,2) .eq. 0) then
-		arb_heat=Gm_ion*U_h(:,:,:,1)*(13.6d0*beta/T0/2.d0/8.6173e-5)
+		!one eV per H atom is beta/(2 (1+f_p) k T0) in simulation units (pressure unit
+		!(1+f_p) n_H k T0/(beta/2), as tfac); the factor 1/(1+f_p) was missing
+		arb_heat=Gm_ion*U_h(:,:,:,1)*(13.6d0*beta/T0/2.d0/8.6173e-5/(1.d0+f_p))
 	else
 		print*,'option not included!'
 		stop
@@ -1225,15 +1227,15 @@ do i=1,n_levels
     ieloss(:,:,:)=ieloss(:,:,:)+colrat(:,:,:,i,n_levels+1)*Eev(i)*nexcite(:,:,:,i)
     !Recombination gain
     iegain(:,:,:)=iegain(:,:,:)+colrat(:,:,:,n_levels+1,i)*Eev(i)*nexcite(:,:,:,n_levels+1)
-    !Check if excitation exists
-    if (n_levels .ge. 2) then
-    do j=2,n_levels
+    !Excitation i -> j and de-excitation j -> i, each pair i < j once (the loop over
+    !j=2,n_levels for every i counted the transitions between excited levels twice:
+    !i > j as excitation with negative energy and again as de-excitation)
+    do j=i+1,n_levels
         !Excitation energy loss
         ieloss=ieloss+nexcite(:,:,:,i)*colrat(:,:,:,i,j)*(Eev(i)-Eev(j))
         !De-excitation energy gain
         iegain=iegain+nexcite(:,:,:,j)*(colrat(:,:,:,j,i)*(Eev(i)-Eev(j)))
-    enddo    
-    endif
+    enddo
 enddo
 
 !Ionisation potential energy
@@ -1274,7 +1276,9 @@ enddo
     elseif(mod(flag_col,2) .eq. 0) then
 	    !Energy in eV to simulation units, as the empirical ion_pot: x beta/(2 T0 k). (It was divided by this factor,
 	    !which made the n-level energy exchange (2 T0 k/beta)^2 ~ 300 times too large for beta = 0.1, T0 = 1e4 K.)
-	    enloss=(ieloss-iegain)*(beta/T0/2.d0/8.6173e-5)
+	    !The pressure unit is p0 = (1+f_p_ini) n_H k T0/(beta/2) (total pressure beta/2 of the initial
+	    !state, as tfac), so one eV per H atom is beta/(2 (1+f_p_ini) k T0) in simulation units.
+	    enloss=(ieloss-iegain)*(beta/T0/2.d0/8.6173e-5/(1.d0+f_p_ini))
     else
 	    print*,'option not included!'
 	    stop
@@ -1329,8 +1333,8 @@ enddo
         	photo_heat=(photo_heat)/gm/T0/8.6173e-5
             photo_cool=(photo_cool)/gm/T0/8.6173e-5
         elseif(mod(flag_col,2) .eq. 0) then
-	        photo_heat=(photo_heat)*(beta/T0/2.d0/8.6173e-5) !(was divided, as enloss above)
-            photo_cool=(photo_cool)*(beta/T0/2.d0/8.6173e-5)
+	        photo_heat=(photo_heat)*(beta/T0/2.d0/8.6173e-5/(1.d0+f_p_ini)) !(was divided, as enloss above)
+            photo_cool=(photo_cool)*(beta/T0/2.d0/8.6173e-5/(1.d0+f_p_ini))
         else
 	        print*,'option not included!'
 	        stop
@@ -1567,7 +1571,15 @@ end subroutine read_rad_cooling_hydrogen
 		    if(mod(flag_col,2) .eq. 1) then
 			    ion_pot=Gm_ion*nde*(13.6d0/gm/T0/8.6173e-5)
 		    elseif(mod(flag_col,2) .eq. 0) then
-			    ion_pot=Gm_ion*nde*(13.6d0*beta/T0/2.d0/8.6173e-5)
+			    !One eV per H atom in simulation units is 1/(gm k T_u), T_u = T/Te_p the
+			    !temperature unit of the rates: IR_type 3, T = Te_p T0/tfac, tfac = (5/6) beta/(1+f_p),
+			    !so beta/(2 (1+f_p) k T0) (the factor 1/(1+f_p) was missing); IR_type 1 and 2,
+			    !T = Te_p T0, so 1/(gm k T0) (was beta/(2 k T0), gm beta/2 times too small)
+			    if(IR_type .eq. 3) then
+			        ion_pot=Gm_ion*nde*(13.6d0*beta/T0/2.d0/8.6173e-5/(1.d0+f_p))
+			    else
+			        ion_pot=Gm_ion*nde*(13.6d0/gm/T0/8.6173e-5)
+			    endif
 		    else
 			    print*,'option not included!'
 			    stop

@@ -175,3 +175,19 @@ Fixed issues are in the git history; this file lists what is still open.
   `.mod` files and fails).
 - The custom boundaries `flag_bnd=20` and `99` set variables by index and do
   not handle passive tracers.
+
+## Two-fluid ionisation energy (fixed 15 Dec 2026)
+
+- n-level model (`flag_IR=4`, `IRgetionpot`): the energy of transitions between excited
+  levels was counted twice (+14-19% net energy exchange behind a shock), and the eV to
+  code-unit conversion for `flag_col` even lacked 1/(1+f_p_ini) (pressure unit
+  (1+x0) n_H k T0/(beta/2)); together ~1.4x too much energy per ionisation. Also in the
+  photo heating/cooling terms. Check: energy conservation in shock_tube_ion without
+  radiation, 0.1152 -> 0.0813 code units per eV (NEI 0.0814).
+- empirical models, `flag_col` even: `flag_IR=3` (and its arb_heat) lacked 1/(1+f_p)
+  (T = Te_p T0/tfac); `flag_IR` 1-2 used beta/(2 k T0) instead of 1/(gm k T0) (T = Te_p T0),
+  gm beta/2 times too small. Odd `flag_col` with `flag_IR` 3-4 not checked (T0 cancels in
+  the temperature conversion there).
+- Runs before this fix with these models had a too strong (n-level, `flag_IR=3`) or too
+  weak (`flag_IR` 1-2, even `flag_col`) ionisation energy sink.
+
