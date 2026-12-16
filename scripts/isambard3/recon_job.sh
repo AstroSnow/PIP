@@ -17,6 +17,7 @@ PY
 }
 if [ -d "$d" ]; then
   ts=$(tsnap)
+  [ -n "$ts" ] || { echo "cannot read the last snapshot of $d (python3 with h5py on the compute node?): not resumed"; exit 1; }
   python3 -c "import sys; sys.exit(0 if $ts < $TEND - 1e-6 else 1)" || { echo "finished (t = $ts): nothing to do"; exit 0; }
 fi
 # follow-on job, in case this one hits the time limit

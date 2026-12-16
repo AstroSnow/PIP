@@ -7,6 +7,10 @@ module purge 2>/dev/null
 module load PrgEnv-gnu 2>/dev/null || module load gcc 2>/dev/null
 module load cray-hdf5-parallel 2>/dev/null || module load hdf5 2>/dev/null
 module load python 2>/dev/null || module load cray-python 2>/dev/null
+# python3 with numpy and h5py is needed on the compute nodes (resuming runs reads the snapshots):
+# a virtual environment made once on a login node (see README), activated here if it exists
+export PIP_VENV=${PIP_VENV:-$HOME/pip_venv}
+[ -f "$PIP_VENV/bin/activate" ] && . "$PIP_VENV/bin/activate"
 
 export FC=${FC:-ftn}                                   # Cray wrapper (MPI + HDF5); else h5pfc
 # Arm: -mcpu=native (gfortran); keep the floating-point traps of OPT=1
@@ -18,7 +22,7 @@ export CORES_PER_NODE=${CORES_PER_NODE:-144}
 # Slurm job options (set ACCOUNT/PARTITION for your project; leave empty to use the defaults)
 export ACCOUNT=${ACCOUNT:-} PARTITION=${PARTITION:-} QOS=${QOS:-}
 # Where runs and the build go (a fast scratch file system; snapshots are 3.6 GB at 4608^2, 6.4 GB at 6144^2)
-export WORK=${WORK:-${SCRATCH:-$HOME}/PIP_nei}
+export WORK=${WORK:-/projects/e5j/bsnow/pip_nei_data}   # project storage on Isambard 3
 export SRC=${SRC:-$WORK/PIP_sprec_src} RUNS=${RUNS:-$WORK/sprec_runs}
 # Same physics and build as the tonkotsu ladder (scripts/paper_recon.sh) unless changed
 export COMMIT=${COMMIT:-e6630e2}

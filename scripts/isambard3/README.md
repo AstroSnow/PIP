@@ -10,6 +10,7 @@ Slurm, the Cray programming environment with the GNU compiler and parallel HDF5,
 
     git clone -b nei https://github.com/AstroSnow/PIP.git      # the scripts (latest nei)
     vi PIP/scripts/isambard3/env.sh       # modules, ACCOUNT/PARTITION, WORK (scratch), COMMIT
+    . PIP/scripts/isambard3/env.sh; python3 -m venv ~/pip_venv && ~/pip_venv/bin/pip install numpy h5py matplotlib
     bash PIP/scripts/isambard3/build.sh   # builds COMMIT (default e6630e2, as the tonkotsu runs) in $SRC
 
 `env.sh` is the only file to adapt: module names, `FC` (Cray wrapper `ftn`, else `h5pfc`), compiler flags
