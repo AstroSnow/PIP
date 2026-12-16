@@ -86,6 +86,13 @@ Fixed issues are in the git history; this file lists what is still open.
 - `nei_heat_eq=1` recomputes the heating from the restart state on a restart;
   set `nei_heat_val` (the initial value, printed at the start of the run) when
   restarting.
+- Time series across a restart: the cumulative columns (net, heating, radiated)
+  start again at 0 (stitch them in post-processing), and the deferred reaction half
+  step completed at the restart output is in neither segment (the row at an output
+  time is written before `nei_complete`): one dt/2 of heating and losses is missing
+  (negligible at production resolution, ~1e-5 of the total at 4608^2). On a restart
+  `tend` is the time to run after the restart time (IO_rot adds it);
+  `scripts/paper_recon.sh extend` handles both `tend` and `nei_heat_val`.
 
 ## Numerical schemes
 
