@@ -67,7 +67,7 @@ NPFLAG=${NPFLAG:--np}            # launcher option for the rank count (srun: -n)
 FC=${FC:-h5pfc}                  # Fortran compiler with parallel HDF5 (Cray: ftn)
 MAKE_ARGS=${MAKE_ARGS:-}         # extra make arguments, e.g. FC=ftn FFLAGS="-O3 -mcpu=native"
 
-for c in git make $FC python3 $MPIRUN; do
+for c in git make $FC python3 "${MPIRUN%% *}"; do      # (MPIRUN may carry options)
   command -v $c >/dev/null || { echo "missing: $c (load the compiler/HDF5/MPI modules first)"; exit 1; }
 done
 

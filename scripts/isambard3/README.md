@@ -1,8 +1,10 @@
 # PIP on Isambard 3
 
 Scripts for the NEI reconnection runs on Isambard 3 (H+He paper production at 6144^2, and later the
-8-element sequel). Assumed (check on the machine): Slurm, NVIDIA Grace nodes (Arm, 144 cores), the Cray
-programming environment with the GNU compiler and parallel HDF5, a job time limit of ~24 h.
+8-element sequel). Node: 1 NVIDIA Grace CPU Superchip, 2 x 72 Arm cores, 2 x 120 GB (240 GB; two NUMA
+domains: ranks are pinned to cores in blocks). Memory is not a constraint: ~1-1.5 kB per cell for the
+H+He model (~30 GB at 4608^2, ~50 GB at 6144^2), perhaps 3x that with 8 elements. Assumed (check):
+Slurm, the Cray programming environment with the GNU compiler and parallel HDF5, a ~24 h job limit.
 
 ## 1. Set-up (login node)
 

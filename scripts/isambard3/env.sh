@@ -1,6 +1,8 @@
 # Environment for PIP on Isambard 3 (sourced by the other scripts in this folder).
-# CHECK on the machine: module names, account, partition, file system. Assumed: Slurm, NVIDIA Grace
-# nodes (Arm, 144 cores), Cray programming environment with the GNU compiler and parallel HDF5.
+# Node (confirmed): 1 NVIDIA Grace CPU Superchip = 2 Grace CPUs x 72 cores (Arm Neoverse V2), 2 x 120 GB
+# LPDDR5X, NVLink-C2C between the two CPUs: 144 cores, 240 GB, two NUMA domains.
+# CHECK on the machine: module names, account, partition, file system. Assumed: Slurm, Cray programming
+# environment with the GNU compiler and parallel HDF5.
 module purge 2>/dev/null
 module load PrgEnv-gnu 2>/dev/null || module load gcc 2>/dev/null
 module load cray-hdf5-parallel 2>/dev/null || module load hdf5 2>/dev/null
@@ -9,7 +11,8 @@ module load python 2>/dev/null || module load cray-python 2>/dev/null
 export FC=${FC:-ftn}                                   # Cray wrapper (MPI + HDF5); else h5pfc
 # Arm: -mcpu=native (gfortran); keep the floating-point traps of OPT=1
 export MAKE_ARGS=${MAKE_ARGS:-"FFLAGS='-O3 -mcpu=native' DEBUG='-ffpe-trap=invalid,zero,overflow -fbacktrace -g'"}
-export MPIRUN=${MPIRUN:-srun} NPFLAG=${NPFLAG:--n}
+# ranks pinned to cores, in blocks (consecutive ranks share a CPU and its memory)
+export MPIRUN=${MPIRUN:-"srun --cpu-bind=cores --distribution=block:block"} NPFLAG=${NPFLAG:--n}
 export CORES_PER_NODE=${CORES_PER_NODE:-144}
 
 # Slurm job options (set ACCOUNT/PARTITION for your project; leave empty to use the defaults)
