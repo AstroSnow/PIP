@@ -8,6 +8,12 @@
 #   bash paper_recon.sh production    production: BETAS (default "0.1 0.05 0.01") x CASES (default
 #                                      "nei ideal mhd") at N = PROD_N (default 4608), to t = 40;
 #                                      two runs at a time until all are done
+#   bash paper_recon.sh extend        restart finished runs to a later end time: EXT_BETA (default
+#                                      0.05) x EXT_CASES (default "nei ideal") at N = EXT_N (default
+#                                      4608), to t = TEND (default 40), from their last snapshot
+#
+# Order after the ladder: production skips the beta = 0.05 runs whose folders the ladder made (same
+# names), so extend those to t = 40 first:  paper_recon.sh extend && paper_recon.sh production
 #
 # Physics (both stages): low-beta double current sheet (sprec_nei), SLW (h = 1.5), eta = 3e-4,
 # sheet half-width 0.1, broadband seed (16 modes, eps = 1e-2), NEI H+He with He line emission
@@ -19,11 +25,17 @@
 # Usage on tonkotsu, from the folder that holds Data/ (as for the other sets), e.g.
 #   nohup bash PIP/scripts/paper_recon.sh ladder > ladder.log 2>&1 &
 # Options (environment): RUNS, SRC, COMMIT, LADDER_N, PROD_N, BETAS, CASES, TEND, DTOUT, TS_DT,
-#   NP, MPIX, MPIY, JOBS (concurrent runs, default 2), MPIRUN.
+#   NP, MPIX, MPIY, JOBS (concurrent runs, default 2), MPIRUN; extend: EXT_BETA, EXT_N, EXT_CASES.
+# Restarts (extend): the run must have finished (END of simulation in log.txt) and its build
+# (code_version.txt) must be the one in SRC; setting.txt and log.txt are kept as *.run<k>; the
+# setting tend is the time to run after the restart (PIP adds the restart time); the
+# fixed heating is passed as nei_heat_val (from out/t0000.h5, else the log) because a restart would
+# recompute it from the restart state; timeseries.dat is appended, its cumulative columns (net,
+# heating, radiated) start again at 0 at the restart.
 # Disk: a snapshot is ~(N/1000)^2 x 0.17 GB (4608^2: 3.6 GB); with DTOUT=2 to t=40, ~20 per run.
 #=====================================================================================
 set -e
-stage=${1:?usage: paper_recon.sh ladder|production}
+stage=${1:?usage: paper_recon.sh ladder|production|extend}
 HERE=$(cd "$(dirname "$0")" && pwd)
 export RUNS=${RUNS:-$PWD/Data/sprec_runs} SRC=${SRC:-$PWD/PIP_sprec_src}
 export SCHEME=slw H=1.5 OSC=0.25 ETA=${ETA:-3.0e-4} WIDTH=0.1 NOISE=1 NMODES=16 EPS=1.0e-2
@@ -36,15 +48,59 @@ disk() {  # disk  N  nruns  tend : rough disk need in GB
   python3 -c "print('%.0f' % (($1/1000.)**2*0.17*($3/$DTOUT+1)*$2))"
 }
 
-# build once (no runs), then every run uses SKIP_BUILD=1 (concurrent runs share the build)
-echo "== build"
-BUILD_ONLY=1 bash "$HERE/sprec_reconnection.sh"
+# build once (no runs), then every run uses SKIP_BUILD=1 (concurrent runs share the build);
+# extend restarts with the existing build (the one the runs were made with)
+if [ "$stage" != extend ]; then
+  echo "== build"
+  BUILD_ONLY=1 bash "$HERE/sprec_reconnection.sh"
+fi
 export SKIP_BUILD=1
 
 run_one() {  # run_one beta case N tend
   BETA=$1 CASES=$2 N=$3 TEND=$4 TAG=_b$1_paper bash "$HERE/sprec_reconnection.sh"
 }
 export -f run_one; export HERE
+
+extend_one() {  # extend_one beta case N tend : restart a finished run to tend
+  local d="$RUNS/sprec_$2_N$3_b$1_paper" tend=$4 k=1 heat
+  [ -d "$d" ] || { echo "$d: no such run, skipped"; return 0; }
+  grep -q "END of simulation" "$d/log.txt" 2>/dev/null || { echo "$d: not finished (no END in log.txt), skipped"; return 0; }
+  local tlast; tlast=$(awk '!/^#/{t=$1} END{print t}' "$d/out/timeseries.dat")
+  python3 -c "import sys; sys.exit(0 if $tlast < $tend - 1e-6 else 1)" || { echo "$d: already at t = $tlast, skipped"; return 0; }
+  local built; built=$(git -C "$SRC" log --oneline -1)
+  [ "$(cat "$d/code_version.txt")" = "$built" ] || { echo "$d: made with '$(cat "$d/code_version.txt")', SRC has '$built': not restarted"; return 0; }
+  heat=$(cd "$d" && python3 -c "
+import h5py, numpy as np
+print('%.15e' % -np.median(h5py.File('out/t0000.h5', 'r')['Q_nei'][()]))" 2>/dev/null) || \
+    heat=$(grep -h "fixed heating" "$d/log.txt" | head -1 | grep -oE '[0-9.]+E[-+][0-9]+' | tail -1)
+  # on a restart PIP runs for tend after the restart time (IO_rot: tend=tend+time), so tend is the
+  # target minus the time of the snapshot restarted from (the last one; else the end of the time series)
+  local tsnap; tsnap=$(cd "$d" && python3 -c "
+import h5py, glob
+print('%.10f' % h5py.File(sorted(glob.glob('out/t*.h5'))[-1], 'r')['time'][()].ravel()[0])" 2>/dev/null) || tsnap=$tlast
+  local trun; trun=$(python3 -c "print('%.10f' % ($tend - $tsnap))")
+  while [ -e "$d/setting.run$k.txt" ]; do k=$((k+1)); done
+  cp "$d/setting.txt" "$d/setting.run$k.txt"; mv "$d/log.txt" "$d/log.run$k.txt"
+  python3 - "$d/setting.txt" "$trun" "${heat:-0}" "$2" <<'PY'
+import re, sys
+f, tend, heat, case = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4]
+kv = {'flag_restart': '0', 'tend': tend}
+if heat > 0 and case != 'mhd':
+    kv['nei_heat_val'] = '%.15e' % heat
+lines, seen = [], set()
+for line in open(f).read().splitlines():
+    m = re.match(r'^([^:]*):([A-Za-z0-9_]+)(;.*)?$', line)
+    if m and m.group(2) in kv:
+        line = '%s:%s%s' % (kv[m.group(2)], m.group(2), m.group(3) or ''); seen.add(m.group(2))
+    lines.append(line)
+for k, v in kv.items():
+    if k not in seen: lines.append('%s:%s;added' % (v, k))
+open(f, 'w').write('\n'.join(lines) + '\n')
+PY
+  echo "restarting $d from t = $tsnap to $tend (tend = $trun after the restart; heating $heat W m^-3; previous setting/log: *.run$k.txt): $(date)"
+  (cd "$d" && ${MPIRUN:-mpirun} -np $NP "$SRC/a.out" > log.txt 2>&1); echo "$d finished: $? $(date)"
+}
+export -f extend_one
 
 case $stage in
   ladder)
@@ -64,6 +120,11 @@ case $stage in
     for b in $BETAS; do for c in $CASES_P; do echo "$b $c $PROD_N $TEND"; done; done | \
       xargs -P "$JOBS" -L 1 bash -c 'run_one $0 $1 $2 $3'
     ;;
-  *) echo "stage must be ladder or production"; exit 1;;
+  extend)
+    EXT_BETA=${EXT_BETA:-0.05}; EXT_N=${EXT_N:-4608}; EXT_CASES=${EXT_CASES:-"nei ideal"}; TEND=${TEND:-40}
+    echo "== extend: beta $EXT_BETA, $EXT_CASES, N = $EXT_N, to t = $TEND ($JOBS at a time)"
+    for c in $EXT_CASES; do echo "$EXT_BETA $c $EXT_N $TEND"; done | xargs -P "$JOBS" -L 1 bash -c 'extend_one $0 $1 $2 $3'
+    ;;
+  *) echo "stage must be ladder, production or extend"; exit 1;;
 esac
 echo "== $stage finished: $(date)"
