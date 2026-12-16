@@ -1,0 +1,38 @@
+# Environment for PIP on Isambard 3 (sourced by the other scripts in this folder).
+# CHECK on the machine: module names, account, partition, file system. Assumed: Slurm, NVIDIA Grace
+# nodes (Arm, 144 cores), Cray programming environment with the GNU compiler and parallel HDF5.
+module purge 2>/dev/null
+module load PrgEnv-gnu 2>/dev/null || module load gcc 2>/dev/null
+module load cray-hdf5-parallel 2>/dev/null || module load hdf5 2>/dev/null
+module load python 2>/dev/null || module load cray-python 2>/dev/null
+
+export FC=${FC:-ftn}                                   # Cray wrapper (MPI + HDF5); else h5pfc
+# Arm: -mcpu=native (gfortran); keep the floating-point traps of OPT=1
+export MAKE_ARGS=${MAKE_ARGS:-"FFLAGS='-O3 -mcpu=native' DEBUG='-ffpe-trap=invalid,zero,overflow -fbacktrace -g'"}
+export MPIRUN=${MPIRUN:-srun} NPFLAG=${NPFLAG:--n}
+export CORES_PER_NODE=${CORES_PER_NODE:-144}
+
+# Slurm job options (set ACCOUNT/PARTITION for your project; leave empty to use the defaults)
+export ACCOUNT=${ACCOUNT:-} PARTITION=${PARTITION:-} QOS=${QOS:-}
+# Where runs and the build go (a fast scratch file system; snapshots are 3.6 GB at 4608^2, 6.4 GB at 6144^2)
+export WORK=${WORK:-${SCRATCH:-$HOME}/PIP_nei}
+export SRC=${SRC:-$WORK/PIP_sprec_src} RUNS=${RUNS:-$WORK/sprec_runs}
+# Same physics and build as the tonkotsu ladder (scripts/paper_recon.sh) unless changed
+export COMMIT=${COMMIT:-e6630e2}
+export SCHEME=slw H=1.5 OSC=0.25 ETA=${ETA:-3.0e-4} WIDTH=0.1 NOISE=1 NMODES=16 EPS=1.0e-2
+export NEI_LINES=${NEI_LINES:-1} TS_DT=${TS_DT:-0.1}
+
+sbatch_opts() {   # common sbatch options
+  local o=""
+  [ -n "$ACCOUNT" ] && o="$o --account=$ACCOUNT"
+  [ -n "$PARTITION" ] && o="$o --partition=$PARTITION"
+  [ -n "$QOS" ] && o="$o --qos=$QOS"
+  echo "$o"
+}
+
+decomp() {   # decomp nodes N -> "MPIX MPIY": CORES_PER_NODE ranks per node, both dividing N, closest to square
+  python3 -c "
+n, N = $1 * $CORES_PER_NODE, $2
+c = [(abs(a - n // a), a, n // a) for a in range(1, n + 1) if n % a == 0 and N % a == 0 and N % (n // a) == 0]
+print('%d %d' % min(c)[1:] if c else 'none')"
+}

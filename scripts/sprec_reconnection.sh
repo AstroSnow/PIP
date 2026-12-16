@@ -44,7 +44,8 @@
 #   RUNS=$PWD/sprec_runs  where the run folders go
 #   SRC=$PWD/PIP_sprec_src  where the code is cloned and built
 #   COMMIT=e6630e2        code version (branch nei; fdb70c1 = first set, b75c361 = set 2, f84be68 = 3072^2 low beta)
-#   MPIRUN=mpirun         MPI launcher
+#   MPIRUN=mpirun         MPI launcher (NPFLAG: its rank-count option, default -np; srun: -n)
+#   FC=h5pfc              Fortran compiler with parallel HDF5 (Cray: ftn); MAKE_ARGS: extra make arguments
 # Existing run folders are never overwritten: a case whose folder exists is skipped.
 # Analysis (plots and comparison, any time during or after the runs):
 #   python3 sprec_analysis.py --runs $RUNS --N $N [--tag $TAG]   (scripts/sprec_analysis.py; needs numpy, h5py, matplotlib)
@@ -62,8 +63,11 @@ N=${N:-1024}; TEND=${TEND:-60}; DTOUT=${DTOUT:-1}
 CASES=${CASES:-"ideal eqchi eqnei nei"}
 MODE=${MODE:-parallel}
 MPIRUN=${MPIRUN:-mpirun}
+NPFLAG=${NPFLAG:--np}            # launcher option for the rank count (srun: -n)
+FC=${FC:-h5pfc}                  # Fortran compiler with parallel HDF5 (Cray: ftn)
+MAKE_ARGS=${MAKE_ARGS:-}         # extra make arguments, e.g. FC=ftn FFLAGS="-O3 -mcpu=native"
 
-for c in git make h5pfc python3 $MPIRUN; do
+for c in git make $FC python3 $MPIRUN; do
   command -v $c >/dev/null || { echo "missing: $c (load the compiler/HDF5/MPI modules first)"; exit 1; }
 done
 
@@ -79,7 +83,7 @@ fi
 cd "$SRC"
 git fetch -q origin
 git checkout -q "$COMMIT"
-make -r OPT=1 > build.log 2>&1 || { echo "build failed: $SRC/build.log"; exit 1; }   # production flags (Makefile: OPT=1)
+eval make -r OPT=1 FC=$FC $MAKE_ARGS > build.log 2>&1 || { echo "build failed: $SRC/build.log"; exit 1; }   # production flags (Makefile: OPT=1)
 [ -x a.out ] || { echo "no executable"; exit 1; }
 echo "built PIP $(git log --oneline -1)"
 fi
@@ -134,9 +138,9 @@ for c in $CASES; do
   echo "$(git -C "$SRC" log --oneline -1)" > "$d/code_version.txt"
   echo "starting $c in $d ($np ranks, $mx x $my)"
   if [ "$MODE" = serial ]; then
-    (cd "$d" && $MPIRUN -np $np "$SRC/a.out" > log.txt 2>&1); echo "$c finished: $?"
+    (cd "$d" && $MPIRUN $NPFLAG $np "$SRC/a.out" > log.txt 2>&1); echo "$c finished: $?"
   else
-    (cd "$d" && nohup $MPIRUN -np $np "$SRC/a.out" > log.txt 2>&1 &)
+    (cd "$d" && nohup $MPIRUN $NPFLAG $np "$SRC/a.out" > log.txt 2>&1 &)
   fi
 done
 [ "$MODE" = serial ] || echo "runs started in the background; follow with: tail -f $RUNS/sprec_*_N$N$TAG/log.txt"

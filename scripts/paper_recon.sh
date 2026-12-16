@@ -98,7 +98,7 @@ for k, v in kv.items():
 open(f, 'w').write('\n'.join(lines) + '\n')
 PY
   echo "restarting $d from t = $tsnap to $tend (tend = $trun after the restart; heating $heat W m^-3; previous setting/log: *.run$k.txt): $(date)"
-  (cd "$d" && ${MPIRUN:-mpirun} -np $NP "$SRC/a.out" > log.txt 2>&1); echo "$d finished: $? $(date)"
+  (cd "$d" && ${MPIRUN:-mpirun} ${NPFLAG:--np} $NP "$SRC/a.out" > log.txt 2>&1); echo "$d finished: $? $(date)"
 }
 export -f extend_one
 
