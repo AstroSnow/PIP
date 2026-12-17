@@ -78,7 +78,8 @@ def load(d, idx):
         else:
             pr = (gm - 1) * (sq(h, 'en_p') - kin(h, ro, 'p') - 0.5 * (sq(h, 'bx') ** 2 + sq(h, 'by') ** 2 + sq(h, 'bz') ** 2))
             Tn = float(setting(d, 'T_norm').replace('d', 'e'))
-            r.update(T=(Tn * 0.5 * gm * pr / ro)[ins], xion=np.ones_like(ro[ins]))
+            npart = float((setting(d, 'nei_passive_n') or '0').replace('d', 'e')) or 2.0   # particles per H (2: fully ionised)
+            r.update(T=(Tn * gm * pr / ro / npart)[ins], xion=np.ones_like(ro[ins]))
     return r
 
 runs = {}

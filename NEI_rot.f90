@@ -76,7 +76,7 @@ module NEI_rot
 !====================================================================
   use globalvar,only:ix,jx,kx,nvar_m,gm,T0,n0,L0,n_levels,n_tracer,i_tr0,&
        flag_nei,flag_nei_fb,nei_order,nei_tab,flag_rad,rad_temp,colrat,radrat,Nexcite,flag_mpi,my_rank,&
-       pr_lim,he_abund,rad_dil,rad_field,rad_spec_file,nei_heat_eq,cool_file,nei_eqmode,nei_heat_val,x,y,z,&
+       pr_lim,he_abund,rad_dil,rad_field,rad_spec_file,nei_heat_eq,cool_file,nei_eqmode,nei_heat_val,nei_passive_n,x,y,z,&
        pulse_T,pulse_w,pulse_tau,pulse_x0,time,nei_lines,ts_dt,margin,ndim,dx,dy,dz
   use NEI_elements,only:n_el,el_sym,el_Z,el_mass,el_nst,el_off,el_A,nei_abund_setting
   use PIP_rot,only:get_col_ion_coeff,expintread,expint1_scaled
@@ -259,6 +259,11 @@ contains
                nei_eps_code(el_off(e):el_off(e)+el_nst(e)-1)*el_A(e)/mfac
        enddo
     endif
+    !! passive EOS with a fixed particle number other than the fully ionised one (nei_passive_n)
+    if(nei_passive_n.gt.0.d0) then
+       nfull=nei_passive_n
+       if(flag_mpi.eq.0 .or. my_rank.eq.0) print'(a,f10.6)',' NEI: passive EOS, particles per H atom (nei_passive_n)',nfull
+    endif
     if(nei_lines.ge.1 .and. n_el.gt.0) call nei_lines_init
     if(.not.allocated(colrat)) allocate(colrat(ix,jx,kx,nh,nh))
     if(.not.allocated(Nexcite)) allocate(Nexcite(ix,jx,kx,nh))
@@ -402,9 +407,12 @@ contains
           Tphys=T0*gm*(gm-1.d0)*eth/rho*mfac/nfull
        endif
     else
-       !! Te = 0.5*gm*p/rho with p=(gm-1)*eth
-       Tphys=T0*0.5d0*gm*(gm-1.d0)*eth/rho
-       if(flag_nei_fb.ge.1) Tphys=Tphys*2.d0/(1.d0+q)
+       !! T = gm*p/rho/N with p=(gm-1)*eth, N = 1+x_p (feedback) or nfull (passive; 2 = fully ionised)
+       if(flag_nei_fb.ge.1) then
+          Tphys=T0*gm*(gm-1.d0)*eth/rho/(1.d0+q)
+       else
+          Tphys=T0*gm*(gm-1.d0)*eth/rho/nfull
+       endif
     endif
   end subroutine nei_T_raw
 
@@ -433,7 +441,7 @@ contains
     if(n_el.gt.0) then
        Tphys=T0*gm*p/rho*mfac/nfull
     else
-       Tphys=T0*0.5d0*gm*p/rho
+       Tphys=T0*gm*p/rho/nfull
     endif
   end subroutine nei_T_fullion
 
@@ -444,7 +452,7 @@ contains
     if(n_el.gt.0) then
        p=Tphys/T0*rho*nfull/(gm*mfac)
     else
-       p=Tphys/T0*rho*2.d0/gm
+       p=Tphys/T0*rho*nfull/gm
     endif
   end subroutine nei_p_fullion
 
@@ -459,7 +467,7 @@ contains
        call nei_electrons_per_H(U,q)
        f=(1.d0+asum+q)/nfull
     else
-       f=0.5d0*(1.d0+U(:,:,:,i_tr0+n_levels)/U(:,:,:,1))
+       f=(1.d0+U(:,:,:,i_tr0+n_levels)/U(:,:,:,1))/nfull
     endif
   end subroutine nei_p_factor
 
@@ -488,6 +496,8 @@ contains
        endif
     else if(flag_nei_fb.ge.1) then
        roc=ro*0.5d0*(1.d0+U(:,:,:,i_tr0+n_levels)/U(:,:,:,1))
+    else
+       roc=ro*nfull/2.d0
     endif
   end subroutine nei_rho_c
 

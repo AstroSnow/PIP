@@ -89,6 +89,7 @@ none:cool_file; NEI passive (flag_nei_fb=0) or equilibrium (nei_eqmode=1) runs: 
 1.0:pulse_w; NEI heating pulse: Gaussian half-width [L0]
 1.0:pulse_tau; NEI heating pulse: duration [t0]
 0.0:pulse_x0; NEI heating pulse: centre x [L0]
+0.0:nei_passive_n; NEI passive tracers (flag_nei_fb=0): >0 = particles per H atom of the EOS (temperature for the cooling and output), e.g. 1+x0 for an ideal gas with the mean molecular weight of a partially ionised initial state; 0 = fully ionised
 0.0:nei_heat_val; NEI: with nei_heat_eq=1, >0 = uniform fixed heating [W m^-3] instead of the initial losses (set it on restarts)
 0:nei_heat_eq; NEI with flag_rad=2 and feedback: 1 = add a fixed heating equal to -Q of the initial state (keeps an initial equilibrium static)
 1:rad_field; NEI radiation field (flag_rad=2): 1 J = rad_dil*B_nu(rad_temp), 2 J = rad_dil*tabulated spectrum rad_spec_file

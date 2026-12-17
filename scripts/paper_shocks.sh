@@ -12,7 +12,8 @@
 #   tf      two-fluid PIP, n-level hydrogen (flag_IR=4, 5 levels + continuum)
 #   neih    single-fluid NEI, hydrogen (5 levels + continuum), feedback
 #   neihhe  single-fluid NEI, H + He, He line emission (nei_lines=1)
-#   ideal   ideal MHD, fully ionised hydrogen; radiative variant: CHIANTI H curve (radloss_h_ext.dat)
+#   ideal   ideal MHD with the mean molecular weight of the initial gas (nei_passive_n = 1+x0); radiative variant:
+#           CHIANTI H curve (radloss_h_ext.dat)
 # radiation: rad0 = flag_rad=0 (collisional processes only, no radiative losses);
 #            rad2 = flag_rad=2, diluted photospheric field (rad_temp=5777 K, rad_dil=0.5),
 #            optically thin. No fixed heating (nei_heat_eq=0): the two-fluid model has none.
@@ -149,6 +150,12 @@ for t in $TENDS; do for r in $RADS; do for m in $MODELS; do
   R=$(radset $r)
   # radiative ideal MHD: passive tracers + the CHIANTI hydrogen loss curve
   [ $r = rad2 ] && [ $m = ideal ] && R="$R flag_nei=1 flag_nei_fb=0 nei_elements=none cool_file=atomic/radloss_h_ext.dat nei_heat_eq=0"
+  # ideal MHD with the mean molecular weight of the initial (partially ionised) gas: 1+x0 particles per H
+  # atom, so that it starts at T0 like the other models (the temperature sets the losses of rad2; for rad0
+  # it is only recorded for the analysis)
+  if [ $m = ideal ]; then
+    x0=$(head -1 "${UNITS[$r]}" | sed 's/^x=\([^ ]*\).*/\1/'); R="$R nei_passive_n=$(python3 -c "print('%.8f' % (1 + $x0))")"
+  fi
   eval "$(grep -E '^(TF|NEI|NEIHHE)=' "${UNITS[$r]}")"
   case $m in tf) U="$TF";; neihhe) U="$NEIHHE";; *) U="$NEI";; esac
   dom=$(python3 -c "print(1.5*$t)"); dto=$(python3 -c "print($t/10.)")
