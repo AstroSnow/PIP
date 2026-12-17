@@ -963,10 +963,6 @@ contains
   !! diffused without generating velocity or pressure perturbations:
   !!   F_rho = f_rho,  F_m = vbar f_rho + rhobar f_v,  F_B = f_B,
   !!   F_E = 0.5 |vbar|^2 f_rho + rhobar vbar.f_v + f_eint + Bbar.f_B
-  !! Tracers rho*X: F = X_upwind f_rho + rhobar f_X, f_X = -0.5 c Phi_g (X_R-X_L) - Xbar sum f,
-  !! one Phi_g per element group (NEI: hydrogen, each element; from the logarithms of the
-  !! fractions), so the fractions of an element still sum to one. Generic tracers (no NEI)
-  !! are diffused individually (Phi from X itself).
   subroutine artvis_sld(dir,U,dt,nvar,mhd,diffB)
     integer,intent(in)::dir,nvar,mhd
     logical,intent(in)::diffB
