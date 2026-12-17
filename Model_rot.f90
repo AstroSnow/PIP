@@ -21,6 +21,7 @@ module model_rot
        flag_hc_test,safety_cnd,nsub_max,b_cr,flag_ps,flag_cyl, &
        vd_cri,j_cri,flag_damp,damp_time,flag_rad, T0, n0, L0,flag_IR_type, &
        flag_visc, nu_0, esav, emsavtime, rad_temp, rad_dil, hc_tol, hc_sat, hc_order, hc_gen, &
+       artvis_type, artvis_h, artvis_osc, &
 	ac_sav, xi_sav, ion_sav, rec_sav, col_sav, gr_sav, vs_sav, heat_sav, et_sav, ps_sav,&
 	U_m_backup,U_h_backup,n_levels,flag_photo_heating
   use scheme_rot,only:pv2cq_mhd,pv2cq_hd
@@ -221,6 +222,12 @@ subroutine get_parameters
         read(tmp(1:ind_e-1),*)hc_order
      else if(key.eq.'hc_sat') then
         read(tmp(1:ind_e-1),*)hc_sat
+     else if(key.eq.'artvis_type') then
+        read(tmp(1:ind_e-1),*)artvis_type
+     else if(key.eq.'artvis_osc') then
+        read(tmp(1:ind_e-1),*)artvis_osc
+     else if(key.eq.'artvis_h') then
+        read(tmp(1:ind_e-1),*)artvis_h
      else if(key.eq.'hc_tol') then
         read(tmp(1:ind_e-1),*)hc_tol
      else if(key.eq.'T_norm') then

@@ -21,6 +21,12 @@ Fixed issues are in the git history; this file lists what is still open.
 
 ## Numerical schemes
 
+- SLW (`flag_sch=1`) artificial diffusion: the default is now the slope-limited
+  diffusion of Rempel (2014) on primitive variables (`artvis_type=1`, `artvis_h=1`,
+  `artvis_osc=0.25`): non-oscillatory at contacts, but second order on smooth flow
+  (`artvis_h>1` keeps 4th order but contacts ring by ~10%; `artvis_type=0` is the
+  original, velocity-switched diffusion, bit-identical to before). The SLW velocity
+  overshoots behind shocks (~10% in Sod) as before.
 - GLM divergence cleaning (`flag_divb=1`): the mixed GLM conserves the total energy,
   so the change of B^2/2 by the cleaning term -grad(psi) came out of the thermal
   energy (rate +B.grad(psi)). At low beta this drove the pressure to the floor (a

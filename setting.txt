@@ -25,6 +25,9 @@ Orszag_Tang:flag_ini; flag for initial setting
 1.0e-3  :nu_0; Value of viscosity
 -1:flag_artvis;flag for artificial viscosity (default :-1)
 1.4 :theta; parameterfor artificial viscosity (set between 1 and 2 inclusive)
+1:artvis_type; SLW artificial diffusion (0: original, switched on by velocity jumps; 1: slope-limited diffusion of Rempel 2014 on primitive variables)
+1.0:artvis_h; artvis_type=1: limiter parameter h, Phi = max(0,1+h(r-1)) (1: non-oscillatory, 2nd order; >1: 4th order on smooth flow but contacts ring)
+0.25:artvis_osc; artvis_type=1: oscillation sensor threshold (full diffusion where the curvature changes sign with |d2| > artvis_osc*jump; 0: off)
 ===For limits===;
 0.00000001 :ro_lim; Lower limit for density
 0.00000001 :pr_lim; Lower limit for pressure

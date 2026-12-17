@@ -72,6 +72,10 @@ use HDF5
   integer,save :: hc_gen=0 !implicit conduction: 1 = general matrix builder also in 1D/2D (always in 3D)
   integer,save :: hc_order=2 !implicit conduction: 1 backward Euler after the step, 2 TR-BDF2 Strang-split
   double precision,save :: hc_sat=1.d0 !heat-flux saturation (Cowie & McKee 1977) factor phi, 0: off
+  !! SLW artificial diffusion: artvis_type 0 = original (velocity switch), 1 = slope-limited
+  !! diffusion of Rempel (2014) on primitive variables (default); artvis_h = its h
+  integer,save :: artvis_type=1
+  double precision,save :: artvis_h=1.d0, artvis_osc=0.25d0
   double precision,allocatable,save::GM_rec_rad(:,:,:),Gm_ion_rad(:,:,:),radrat(:,:,:,:,:),rad_cooling_h(:,:)
 
 !for coordinate system
