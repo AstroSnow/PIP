@@ -75,16 +75,23 @@ print('%.15e' % -np.median(h5py.File('out/t0000.h5', 'r')['Q_nei'][()]))" 2>/dev
     heat=$(grep -h "fixed heating" "$d/log.txt" | head -1 | grep -oE '[0-9.]+E[-+][0-9]+' | tail -1)
   # on a restart PIP runs for tend after the restart time (IO_rot: tend=tend+time), so tend is the
   # target minus the time of the snapshot restarted from (the last one; else the end of the time series)
-  local tsnap; tsnap=$(cd "$d" && python3 -c "
-import h5py, glob
-print('%.10f' % h5py.File(sorted(glob.glob('out/t*.h5'))[-1], 'r')['time'][()].ravel()[0])" 2>/dev/null) || tsnap=$tlast
+  local tsnap ksnap; read ksnap tsnap <<< "$(cd "$d" && python3 -c "
+import h5py, glob, os, re
+best = (-1, 0.0)
+for f in glob.glob('out/t*.h5'):
+    m = re.fullmatch(r't(\d{4})\.h5', os.path.basename(f))
+    if not m: continue
+    try: best = max(best, (int(m.group(1)), float(h5py.File(f, 'r')['time'][()].ravel()[0])))
+    except Exception: pass
+print('%d %.10f' % best)" 2>/dev/null)"
+  [ "${ksnap:--1}" -ge 0 ] || { echo "$d: no readable snapshot (needs h5py): not restarted"; return 0; }
   local trun; trun=$(python3 -c "print('%.10f' % ($tend - $tsnap))")
   while [ -e "$d/setting.run$k.txt" ]; do k=$((k+1)); done
   cp "$d/setting.txt" "$d/setting.run$k.txt"; mv "$d/log.txt" "$d/log.run$k.txt"
-  python3 - "$d/setting.txt" "$trun" "${heat:-0}" "$2" <<'PY'
+  python3 - "$d/setting.txt" "$trun" "${heat:-0}" "$2" "$ksnap" <<'PY'
 import re, sys
-f, tend, heat, case = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4]
-kv = {'flag_restart': '0', 'tend': tend}
+f, tend, heat, case, ks = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4], sys.argv[5]
+kv = {'flag_restart': ks, 'tend': tend}   # snapshot number explicitly (flag_restart=0 needs config.txt's nout)
 if heat > 0 and case != 'mhd':
     kv['nei_heat_val'] = '%.15e' % heat
 lines, seen = [], set()
