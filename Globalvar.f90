@@ -78,6 +78,7 @@ use HDF5
   double precision,save :: hc_sat=1.d0 !heat-flux saturation (Cowie & McKee 1977) factor phi, 0: off
   !! sprec_nei: sheet half-width [L0], seed (0: single mode, 1: broadband noise), number of noise modes
   double precision,save :: sp_width=0.1d0
+  integer,save :: sp_nsheet=2 !sprec_nei: 2 = two sheets, periodic in y; 1 = one sheet at y=0, conducting walls at y=+-sp_ysheet
   double precision,save :: sp_ysheet=5.d0 !sprec_nei: sheets at y = +-sp_ysheet, box y in [-2,2]*sp_ysheet (periodic)
   integer,save :: sp_noise=0, sp_nmodes=64
   integer,save :: nei_eqmode=0 !NEI with feedback: 1 = equilibrium ionisation (reset to equilibrium every step)

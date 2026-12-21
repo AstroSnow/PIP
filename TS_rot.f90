@@ -15,7 +15,7 @@
 !====================================================================
 module TS_rot
   use globalvar,only:ix,jx,kx,nvar_m,U_m,time,ts_dt,outdir,flag_mpi,my_rank,mpi_pos,mpi_siz,&
-       margin,ndim,dx,dy,dz,y,flag_ini,flag_restart,flag_mhd,flag_nei,sp_ysheet
+       margin,ndim,dx,dy,dz,y,flag_ini,flag_restart,flag_mhd,flag_nei,sp_ysheet,sp_nsheet
   use MPI_rot,only:mpi_sum_array,mpi_minmax_array
   use NEI_rot,only:nei_acc_net,nei_acc_heat,nei_eion_sum
   implicit none
@@ -46,8 +46,14 @@ contains
     if(spine) then
        call spines(U,aup,alo,nxg)
        psi(1)=maxval(aup)-minval(aup)
-       psi(2)=maxval(alo)-minval(alo)
-       psi(3)=minval(alo)-maxval(aup)
+       if(sp_nsheet.eq.1) then
+          !! one sheet: Psi_lo = Psi_up; Phi_open = flux between the X-line and the top wall (alo = A there)
+          psi(2)=psi(1)
+          psi(3)=sum(alo)/dble(nxg)-maxval(aup)
+       else
+          psi(2)=maxval(alo)-minval(alo)
+          psi(3)=minval(alo)-maxval(aup)
+       endif
     endif
     if(flag_mpi.eq.0 .or. my_rank.eq.0) then
        if(.not.ts_started) then
@@ -155,8 +161,14 @@ contains
        enddo
        do j=m2+1,jx-m2
           if(.not.(py.eq.0 .and. j.eq.m2+1)) cum=cum+0.5d0*(U(i,j-1,1,6)+U(i,j,1,6))*dy(j)
-          if(y(j).gt.0.5d0*sp_ysheet .and. y(j).lt.1.5d0*sp_ysheet) aup(gi)=min(aup(gi),cum)
-          if(y(j).gt.-1.5d0*sp_ysheet .and. y(j).lt.-0.5d0*sp_ysheet) alo(gi)=max(alo(gi),cum)
+          if(sp_nsheet.eq.1) then
+             !! one sheet at y = 0: its spine in |y| < sp_ysheet/2; alo = A at the top row (top wall)
+             if(abs(y(j)).lt.0.5d0*sp_ysheet) aup(gi)=min(aup(gi),cum)
+             if(j.eq.jx-m2 .and. py.eq.sy_n-1) alo(gi)=cum
+          else
+             if(y(j).gt.0.5d0*sp_ysheet .and. y(j).lt.1.5d0*sp_ysheet) aup(gi)=min(aup(gi),cum)
+             if(y(j).gt.-1.5d0*sp_ysheet .and. y(j).lt.-0.5d0*sp_ysheet) alo(gi)=max(alo(gi),cum)
+          endif
        enddo
     enddo
     if(flag_mpi.eq.1) then

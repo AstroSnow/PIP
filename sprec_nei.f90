@@ -21,7 +21,7 @@ subroutine sprec_nei
 !====================================================================
   use parameters,only:pi
   use globalvar,only:ix,jx,kx,U_m,flag_bnd,dtout,tend,x,y,beta,debug_parameter,gm,&
-       flag_mhd,flag_pip,flag_nei,flag_nei_fb,nei_ic_set,ndim,flag_mpi,my_rank,sp_width,sp_noise,sp_nmodes,sp_ysheet
+       flag_mhd,flag_pip,flag_nei,flag_nei_fb,nei_ic_set,ndim,flag_mpi,my_rank,sp_width,sp_noise,sp_nmodes,sp_ysheet,sp_nsheet
   use model_rot, only:set_coordinate,setcq
   use NEI_rot, only:nei_set_equilibrium_T,nei_T_fullion,nei_p_fullion,nei_p_factor
   implicit none
@@ -37,6 +37,12 @@ subroutine sprec_nei
   endif
   start(1)=-10.d0 ; end(1)=10.d0
   start(2)=-2.d0*sp_ysheet ; end(2)=2.d0*sp_ysheet   !(sheets at +-sp_ysheet, equally spaced across the periodic box)
+  if(sp_nsheet.eq.1) then
+     !! one sheet at y = 0 between perfectly conducting walls (flag_bnd 2: v_n, B_n odd) at y = +-sp_ysheet
+     start(2)=-sp_ysheet ; end(2)=sp_ysheet
+     if(flag_bnd(3).eq.-1) flag_bnd(3)=2
+     if(flag_bnd(4).eq.-1) flag_bnd(4)=2
+  endif
   start(3)=-1.d0 ; end(3)=1.d0
   call set_coordinate(start,end)
   do n=1,6
@@ -48,6 +54,15 @@ subroutine sprec_nei
   ro_m=1.d0 ; vx_m=0.d0 ; vy_m=0.d0 ; vz_m=0.d0
   P_m=beta*B0**2/2.d0
   do j=1,jx; do i=1,ix
+     if(sp_nsheet.eq.1) then   !! the upper sheet of the double configuration, moved to y = 0
+        B_x(i,j,:)=B0*tanh(y(j)/w)
+        B_z(i,j,:)=B0/cosh(y(j)/w)
+        call seed_f(x(i),fa,dfa,fb,dfb)
+        ya=y(j)/sa ; ga=exp(-ya*ya)
+        B_x(i,j,:)=B_x(i,j,:)-eps*2.d0*ya/sa*ga*fa
+        B_y(i,j,:)=-eps*dfa*ga
+        cycle
+     endif
      B_x(i,j,:)=B0+B0*tanh((y(j)-yl)/w)-B0*tanh((y(j)+yl)/w)
      B_z(i,j,:)=B0/cosh((y(j)-yl)/w)-B0/cosh((y(j)+yl)/w)
      !! seed: delta A_z = f_a(x) g_a(y) - f_b(x) g_b(y); delta B_x = d(dA)/dy, delta B_y = -d(dA)/dx

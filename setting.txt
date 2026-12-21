@@ -77,6 +77,7 @@ none:nei_elements; NEI elements besides hydrogen (none, or a comma list of he,c,
 1.0:rad_dil; dilution factor W of the radiation field, J = W*B_nu(rad_temp) (1: full blackbody; ~0.5 just above the photosphere)
 0.1:sp_width; sprec_nei: current-sheet half-width [L0]
 5.0:sp_ysheet; sprec_nei: sheets at y = +-sp_ysheet [L0]; the periodic box is y in [-2,2]*sp_ysheet (x in [-10,10]); jx should then be ix*sp_ysheet/5 for square cells
+2:sp_nsheet; sprec_nei: 2 = two current sheets (periodic box y in [-2,2]*sp_ysheet); 1 = one sheet at y = 0 between conducting walls (flag_bnd 2) at y = +-sp_ysheet (half the cells for the same sheet spacing)
 0:sp_noise; sprec_nei seed: 0 single mode cos(2 pi x/20), 1 broadband noise (sp_nmodes modes, random phases; amplitude debug_parameter)
 64:sp_nmodes; sprec_nei: number of noise modes (wavelengths 20/m L0, m = 1..sp_nmodes)
 0:nei_eqmode; NEI with feedback: 1 = equilibrium ionisation (populations reset to equilibrium every step at fixed thermal + ionisation energy; losses from cool_file)

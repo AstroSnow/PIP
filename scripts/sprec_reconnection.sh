@@ -60,9 +60,10 @@ RUNS=${RUNS:-$PWD/sprec_runs}
 NP=${NP:-64}; MPIX=${MPIX:-8}; MPIY=${MPIY:-8}
 SCHEME=${SCHEME:-hlld}; H=${H:-1.5}; OSC=${OSC:-0.25}; BETA=${BETA:-0.1}; TNORM=$(python3 -c "print('%.6e' % (9.7254e4*0.1/float('$BETA')))"); ETA=${ETA:-1.0e-4}; WIDTH=${WIDTH:-0.1}; NOISE=${NOISE:-0}; NMODES=${NMODES:-64}; EPS=${EPS:-1.0e-3}; TAG=${TAG:-}
 N=${N:-1024}; TEND=${TEND:-60}; DTOUT=${DTOUT:-1}
-YSHEET=${YSHEET:-5}                                   # sheets at y = +-YSHEET, box y in [-2,2]*YSHEET
-NY=${NY:-$(python3 -c "n=$N*$YSHEET/5.; print(int(round(n)) if abs(n-round(n))<1e-9 else 'bad')")}   # square cells
-[ "$NY" = bad ] && { echo "N*YSHEET/5 is not an integer (N=$N, YSHEET=$YSHEET): choose YSHEET or set NY"; exit 1; }
+YSHEET=${YSHEET:-5}            # 2 sheets: at y = +-YSHEET, periodic box y in [-2,2]*YSHEET
+NSHEET=${NSHEET:-2}            # 1: one sheet at y = 0, conducting walls at y = +-YSHEET (half the cells)
+NY=${NY:-$(python3 -c "n=$N*$YSHEET*$NSHEET/10.; print(int(round(n)) if abs(n-round(n))<1e-9 else 'bad')")}   # square cells
+[ "$NY" = bad ] && { echo "N*YSHEET*NSHEET/10 is not an integer (N=$N, YSHEET=$YSHEET, NSHEET=$NSHEET): choose YSHEET or set NY"; exit 1; }
 CASES=${CASES:-"ideal eqchi eqnei nei"}
 ELEMENTS=${ELEMENTS:-he}                          # NEI elements besides H (e.g. he,c,o,ne,mg,si,fe)
 COOL=${COOL:-atomic/radloss_h_he_ext.dat}        # CHIANTI loss curve of the ideal-gas case (8 elements: atomic/radloss_8el_ext.dat)
@@ -117,7 +118,7 @@ case $SCHEME in
 esac
 COMMON="flag_ini=sprec_nei flag_eqs=MHD ndim=2 ix=$N jx=$NY kx=1 mpi_z=1
  $SCHEME_SET s_order=2 flag_time=0 safety=0.4 flag_divb=1 flag_resi=1 eta_0=$ETA
- sp_width=$WIDTH sp_ysheet=$YSHEET sp_noise=$NOISE sp_nmodes=$NMODES
+ sp_width=$WIDTH sp_ysheet=$YSHEET sp_nsheet=$NSHEET sp_noise=$NOISE sp_nmodes=$NMODES
  flag_heat=0 flag_grav=0 flag_visc=0 flag_IR=0 flag_restart=-1
  flag_nei=1 nei_elements=$ELEMENTS nlevels=5 beta=$BETA T_norm=$TNORM n_norm=1.0e17 L_norm=1.0e5
  flag_rad=2 rad_dil=0.0 nei_heat_eq=1 debug_parameter=$EPS tend=$TEND dtout=$DTOUT ts_dt=$TS_DT"
