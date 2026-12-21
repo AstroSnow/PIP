@@ -5,7 +5,8 @@
 # exits at once if the run has finished. Submitted by submit_recon.sh with BETA, CASE, N, TEND, NODES,
 # MPIX, MPIY, RESUBMIT, HERE.
 . "$HERE/env.sh"
-d="$RUNS/sprec_${CASE}_N${N}_b${BETA}_paper"; np=$((NODES * CORES_PER_NODE))
+SUFFIX=${SUFFIX:-_paper}                         # run folder sprec_<case>_N<N>_b<beta><SUFFIX>
+d="$RUNS/sprec_${CASE}_N${N}_b${BETA}${SUFFIX}"; np=$((NODES * CORES_PER_NODE))
 echo "job $SLURM_JOB_ID: $CASE beta=$BETA N=$N to t=$TEND on $NODES nodes: $(date)"
 
 tsnap() {   # "index time" of the last readable snapshot out/tNNNN.h5 ("-1 0" if none); other files
@@ -31,13 +32,13 @@ fi
 if [ "${RESUBMIT:-0}" -gt 0 ]; then
   nj=$(sbatch --parsable $(sbatch_opts) --dependency=afterany:$SLURM_JOB_ID --job-name=$SLURM_JOB_NAME \
     --nodes=$NODES --ntasks-per-node=$CORES_PER_NODE --cpus-per-task=1 --time=$SBATCH_TIMELIMIT_RECON --exclusive \
-    --output="$WORK/slurm/${CASE}_b${BETA}_N${N}_%j.out" \
+    --output="$WORK/slurm/${CASE}_b${BETA}_N${N}${SUFFIX}_%j.out" \
     --export=ALL,RESUBMIT=$((RESUBMIT - 1)) "$HERE/recon_job.sh")
   echo "follow-on job $nj (RESUBMIT=$((RESUBMIT - 1)))"
 fi
 cd "$WORK"
 if [ ! -d "$d" ]; then
-  SKIP_BUILD=1 MODE=serial BETA=$BETA CASES=$CASE N=$N TEND=$TEND DTOUT=${DTOUT:-2} TAG=_b${BETA}_paper \
+  SKIP_BUILD=1 MODE=serial BETA=$BETA CASES=$CASE N=$N TEND=$TEND DTOUT=${DTOUT:-2} TAG=_b${BETA}${SUFFIX} \
     NP=$np MPIX=$MPIX MPIY=$MPIY bash "$HERE/../sprec_reconnection.sh"
 else
   grep -q "mpi_x" "$d/setting.txt" && [ "$(grep -E ':mpi_x;' "$d/setting.txt" | cut -d: -f1)" = "$MPIX" ] && \
