@@ -37,9 +37,10 @@ sbatch_opts() {   # common sbatch options
   echo "$o"
 }
 
-decomp() {   # decomp nodes N -> "MPIX MPIY": CORES_PER_NODE ranks per node, both dividing N, closest to square
+decomp() {   # decomp nodes Nx [Ny] -> "MPIX MPIY": CORES_PER_NODE ranks per node, MPIX | Nx, MPIY | Ny,
+             # blocks closest to square
   python3 -c "
-n, N = $1 * $CORES_PER_NODE, $2
-c = [(abs(a - n // a), a, n // a) for a in range(1, n + 1) if n % a == 0 and N % a == 0 and N % (n // a) == 0]
+n, Nx, Ny = $1 * $CORES_PER_NODE, $2, ${3:-$2}
+c = [(abs(Nx / a - Ny / (n // a)), a, n // a) for a in range(1, n + 1) if n % a == 0 and Nx % a == 0 and Ny % (n // a) == 0]
 print('%d %d' % min(c)[1:] if c else 'none')"
 }

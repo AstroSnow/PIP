@@ -15,7 +15,7 @@
 !====================================================================
 module TS_rot
   use globalvar,only:ix,jx,kx,nvar_m,U_m,time,ts_dt,outdir,flag_mpi,my_rank,mpi_pos,mpi_siz,&
-       margin,ndim,dx,dy,dz,y,flag_ini,flag_restart,flag_mhd,flag_nei
+       margin,ndim,dx,dy,dz,y,flag_ini,flag_restart,flag_mhd,flag_nei,sp_ysheet
   use MPI_rot,only:mpi_sum_array,mpi_minmax_array
   use NEI_rot,only:nei_acc_net,nei_acc_heat,nei_eion_sum
   implicit none
@@ -155,8 +155,8 @@ contains
        enddo
        do j=m2+1,jx-m2
           if(.not.(py.eq.0 .and. j.eq.m2+1)) cum=cum+0.5d0*(U(i,j-1,1,6)+U(i,j,1,6))*dy(j)
-          if(y(j).gt.2.5d0 .and. y(j).lt.7.5d0) aup(gi)=min(aup(gi),cum)
-          if(y(j).gt.-7.5d0 .and. y(j).lt.-2.5d0) alo(gi)=max(alo(gi),cum)
+          if(y(j).gt.0.5d0*sp_ysheet .and. y(j).lt.1.5d0*sp_ysheet) aup(gi)=min(aup(gi),cum)
+          if(y(j).gt.-1.5d0*sp_ysheet .and. y(j).lt.-0.5d0*sp_ysheet) alo(gi)=max(alo(gi),cum)
        enddo
     enddo
     if(flag_mpi.eq.1) then

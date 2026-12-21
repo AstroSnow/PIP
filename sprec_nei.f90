@@ -21,7 +21,7 @@ subroutine sprec_nei
 !====================================================================
   use parameters,only:pi
   use globalvar,only:ix,jx,kx,U_m,flag_bnd,dtout,tend,x,y,beta,debug_parameter,gm,&
-       flag_mhd,flag_pip,flag_nei,flag_nei_fb,nei_ic_set,ndim,flag_mpi,my_rank,sp_width,sp_noise,sp_nmodes
+       flag_mhd,flag_pip,flag_nei,flag_nei_fb,nei_ic_set,ndim,flag_mpi,my_rank,sp_width,sp_noise,sp_nmodes,sp_ysheet
   use model_rot, only:set_coordinate,setcq
   use NEI_rot, only:nei_set_equilibrium_T,nei_T_fullion,nei_p_fullion,nei_p_factor
   implicit none
@@ -36,13 +36,13 @@ subroutine sprec_nei
      stop
   endif
   start(1)=-10.d0 ; end(1)=10.d0
-  start(2)=-10.d0 ; end(2)=10.d0
+  start(2)=-2.d0*sp_ysheet ; end(2)=2.d0*sp_ysheet   !(sheets at +-sp_ysheet, equally spaced across the periodic box)
   start(3)=-1.d0 ; end(3)=1.d0
   call set_coordinate(start,end)
   do n=1,6
      if(flag_bnd(n).eq.-1) flag_bnd(n)=1
   enddo
-  B0=1.d0 ; w=sp_width ; yl=5.d0 ; lx=20.d0 ; sa=max(0.5d0,5.d0*w)
+  B0=1.d0 ; w=sp_width ; yl=sp_ysheet ; lx=20.d0 ; sa=max(0.5d0,5.d0*w)
   eps=debug_parameter
   if(eps.le.0.d0) eps=1.d-3
   ro_m=1.d0 ; vx_m=0.d0 ; vy_m=0.d0 ; vz_m=0.d0

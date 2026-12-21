@@ -60,6 +60,9 @@ RUNS=${RUNS:-$PWD/sprec_runs}
 NP=${NP:-64}; MPIX=${MPIX:-8}; MPIY=${MPIY:-8}
 SCHEME=${SCHEME:-hlld}; H=${H:-1.5}; OSC=${OSC:-0.25}; BETA=${BETA:-0.1}; TNORM=$(python3 -c "print('%.6e' % (9.7254e4*0.1/float('$BETA')))"); ETA=${ETA:-1.0e-4}; WIDTH=${WIDTH:-0.1}; NOISE=${NOISE:-0}; NMODES=${NMODES:-64}; EPS=${EPS:-1.0e-3}; TAG=${TAG:-}
 N=${N:-1024}; TEND=${TEND:-60}; DTOUT=${DTOUT:-1}
+YSHEET=${YSHEET:-5}                                   # sheets at y = +-YSHEET, box y in [-2,2]*YSHEET
+NY=${NY:-$(python3 -c "n=$N*$YSHEET/5.; print(int(round(n)) if abs(n-round(n))<1e-9 else 'bad')")}   # square cells
+[ "$NY" = bad ] && { echo "N*YSHEET/5 is not an integer (N=$N, YSHEET=$YSHEET): choose YSHEET or set NY"; exit 1; }
 CASES=${CASES:-"ideal eqchi eqnei nei"}
 ELEMENTS=${ELEMENTS:-he}                          # NEI elements besides H (e.g. he,c,o,ne,mg,si,fe)
 COOL=${COOL:-atomic/radloss_h_he_ext.dat}        # CHIANTI loss curve of the ideal-gas case (8 elements: atomic/radloss_8el_ext.dat)
@@ -112,9 +115,9 @@ case $SCHEME in
   slw)  SCHEME_SET="flag_sch=1 flag_hll=2 flag_artvis=1 artvis_type=1 artvis_h=$H artvis_osc=$OSC";;
   *) echo "SCHEME must be hlld or slw"; exit 1;;
 esac
-COMMON="flag_ini=sprec_nei flag_eqs=MHD ndim=2 ix=$N jx=$N kx=1 mpi_z=1
+COMMON="flag_ini=sprec_nei flag_eqs=MHD ndim=2 ix=$N jx=$NY kx=1 mpi_z=1
  $SCHEME_SET s_order=2 flag_time=0 safety=0.4 flag_divb=1 flag_resi=1 eta_0=$ETA
- sp_width=$WIDTH sp_noise=$NOISE sp_nmodes=$NMODES
+ sp_width=$WIDTH sp_ysheet=$YSHEET sp_noise=$NOISE sp_nmodes=$NMODES
  flag_heat=0 flag_grav=0 flag_visc=0 flag_IR=0 flag_restart=-1
  flag_nei=1 nei_elements=$ELEMENTS nlevels=5 beta=$BETA T_norm=$TNORM n_norm=1.0e17 L_norm=1.0e5
  flag_rad=2 rad_dil=0.0 nei_heat_eq=1 debug_parameter=$EPS tend=$TEND dtout=$DTOUT ts_dt=$TS_DT"
@@ -133,7 +136,7 @@ for c in $CASES; do
   if [ -e "$d" ]; then echo "$d exists: skipped (never overwritten)"; continue; fi
   v="NP_$c"; np=${!v:-$NP}; v="MPIX_$c"; mx=${!v:-$MPIX}; v="MPIY_$c"; my=${!v:-$MPIY}
   [ $((mx*my)) -eq $np ] || { echo "$c: MPIX*MPIY ($mx*$my) must equal NP ($np)"; exit 1; }
-  [ $((N % mx)) -eq 0 ] && [ $((N % my)) -eq 0 ] || { echo "$c: N=$N must be divisible by MPIX=$mx and MPIY=$my (uneven blocks change the grid)"; exit 1; }
+  [ $((N % mx)) -eq 0 ] && [ $((NY % my)) -eq 0 ] || { echo "$c: N=$N and NY=$NY must be divisible by MPIX=$mx and MPIY=$my (uneven blocks change the grid)"; exit 1; }
   mkdir -p "$d/out"
   ln -s "$SRC/atomic" "$d/atomic"; ln -s "$SRC/atmos" "$d/atmos"; ln -s "$SRC/expintcalc" "$d/expintcalc"
   mkset "$d/setting.txt" $COMMON ${CASE[$c]} mpi_x=$mx mpi_y=$my outdir="$d/out/" indir="$d/out/"

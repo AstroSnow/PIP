@@ -21,7 +21,7 @@ module model_rot
        flag_hc_test,safety_cnd,nsub_max,b_cr,flag_ps,flag_cyl, &
        vd_cri,j_cri,flag_damp,damp_time,flag_rad, T0, n0, L0,flag_IR_type, &
        flag_visc, nu_0, esav, emsavtime, rad_temp, rad_dil, rad_field, rad_spec_file, nei_heat_eq, hc_tol, &
-       hc_sat, hc_order, hc_gen, cool_file, nei_eqmode, sp_width, sp_noise, sp_nmodes, nei_heat_val, nei_passive_n, &
+       hc_sat, hc_order, hc_gen, cool_file, nei_eqmode, sp_width, sp_ysheet, sp_noise, sp_nmodes, nei_heat_val, nei_passive_n, &
        pulse_T, pulse_w, pulse_tau, pulse_x0, nei_lines, ts_dt, nei_ic_p, dt_init, dt_growth, &
        artvis_type, artvis_h, artvis_osc, &
        atm_file, atm_zmin, atm_zmax, atm_grav, atm_vamp, atm_period, atm_ncyc, &
@@ -232,6 +232,8 @@ subroutine get_parameters
         read(tmp(1:ind_e-1),*)artvis_h
      else if(key.eq.'sp_width') then
         read(tmp(1:ind_e-1),*)sp_width
+     else if(key.eq.'sp_ysheet') then
+        read(tmp(1:ind_e-1),*)sp_ysheet
      else if(key.eq.'sp_noise') then
         read(tmp(1:ind_e-1),*)sp_noise
      else if(key.eq.'sp_nmodes') then
